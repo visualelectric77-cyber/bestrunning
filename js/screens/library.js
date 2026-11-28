@@ -10,6 +10,22 @@ import { goalOf } from '../training/goal.js';
 import { todayKey, esc, hashStr, debounce } from '../core/utils.js';
 
 const DURATIONS = [20, 30, 45, 60];
+
+// Las AMRAP son retos (category 'challenge', y así las cuentan plan, bonus y análisis), pero en Clases tienen su propia
+// categoría, la primera, para encontrarlas: «AMRAP» reúne la familia 'amrap' y «Retos» deja de mostrarlas.
+const CATS = {
+  amrap: { key: 'amrap', name: 'AMRAP', color: '#FF5A1F', icon: 'bolt',
+    description: 'Tantas rondas como puedas en un tiempo fijo, como en el CrossFit.' },
+  ...CATEGORIES,
+};
+const isAmrap = (t) => t?.family === 'amrap';
+/** templatesFor con la categoría de Clases: 'amrap' es la familia; 'challenge', los retos sin las AMRAP. */
+function libTemplates(cat, opts) {
+  if (cat === 'amrap') return templatesFor({ ...opts, category: 'all', family: 'amrap' });
+  const ts = templatesFor({ ...opts, category: cat });
+  return cat === 'challenge' ? ts.filter((t) => !isAmrap(t)) : ts;
+}
+const catOf = (t) => (isAmrap(t) ? 'amrap' : t.category);
 const SEARCH_SVG =
   '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>';
 
@@ -33,7 +49,7 @@ const hrefFor = (w) => `#/workout/${encodeURIComponent(w.id)}?from=library`;
 
 function visibleCats(state) {
   const hasIncline = !!state.treadmill?.hasIncline;
-  return Object.keys(CATEGORIES).filter((k) => k !== 'race' && (k !== 'hills' || hasIncline)); // las carreras tienen su propia fila
+  return Object.keys(CATS).filter((k) => k !== 'race' && (k !== 'hills' || hasIncline)); // las carreras tienen su propia fila
 }
 
 function validCat(cat, state) {
@@ -70,14 +86,14 @@ function buildFor(t, minutes, state) {
 
 function listFor(cat, minutes, state) {
   const hasIncline = !!state.treadmill?.hasIncline;
-  let ts = safe(() => templatesFor({ category: cat, minutes, hasIncline }), []);
+  let ts = safe(() => libTemplates(cat, { minutes, hasIncline }), []);
   if (!ts.length && cat === 'test') ts = safe(() => templatesFor({ category: 'test', hasIncline }), []);
   return Array.isArray(ts) ? ts : [];
 }
 
 function durationsOf(cat, state) {
   const hasIncline = !!state.treadmill?.hasIncline;
-  const ts = safe(() => templatesFor({ category: cat, hasIncline }), []);
+  const ts = safe(() => libTemplates(cat, { hasIncline }), []);
   const set = new Set();
   for (const t of ts) (t.durations || []).forEach((d) => set.add(d));
   return [...set].sort((a, b) => a - b);
@@ -102,7 +118,7 @@ function chipsHtml(state, category) {
     all +
     cats
       .map((k) =>
-        chip(CATEGORIES[k].name, {
+        chip(CATS[k].name, {
           active: category === k,
           attrs: `data-cat="${k}" role="tab" aria-selected="${category === k}"`,
         })
@@ -115,6 +131,7 @@ const tile = (w) => `<div class="lb-cell">${workoutCard(w, { variant: 'tile', hr
 
 // Foto de cada categoría en su cabecera: una distinta por sección (nunca la misma dos veces seguidas en el catálogo)
 const BANNER = {
+  amrap: ['hero-woman', '55% 40%'],
   intervals: ['cat-intervals', '62% 34%'],
   tempo: ['cat-tempo', '42% 28%'],
   endurance: ['cat-endurance', '35% 40%'],
@@ -171,7 +188,7 @@ function allView(state, minutes) {
     .map((k) => {
       const ws = listFor(k, minutes, state).map((t) => buildFor(t, minutes, state)).filter(Boolean);
       if (!ws.length) return '';
-      const c = CATEGORIES[k];
+      const c = CATS[k];
       return `<section class="lb-section" aria-label="${esc(c.name)}">
         <div class="lb-banner" data-cat="${k}">
           ${bannerImg(k)}
@@ -192,7 +209,7 @@ function allView(state, minutes) {
 }
 
 function categoryView(state, cat, minutes) {
-  const c = CATEGORIES[cat];
+  const c = CATS[cat];
   const ws = listFor(cat, minutes, state).map((t) => buildFor(t, minutes, state)).filter(Boolean);
   const head = `<div class="lb-cathead lb-cathead--photo">
     ${bannerImg(cat)}
@@ -222,10 +239,10 @@ function searchHits(state, q, cat) {
   const hasIncline = !!state.treadmill?.hasIncline;
   const words = norm(q).split(/\s+/).filter(Boolean);
   const pool = (Array.isArray(TEMPLATES) ? TEMPLATES : []).filter(
-    (t) => (hasIncline || !t.requiresIncline) && (cat === 'all' || t.category === cat)
+    (t) => (hasIncline || !t.requiresIncline) && (cat === 'all' || catOf(t) === cat)
   );
   return pool.filter((t) => {
-    const hay = norm([t.title, t.subtitle, t.focus, t.description, CATEGORIES[t.category]?.name].join(' '));
+    const hay = norm([t.title, t.subtitle, t.focus, t.description, CATS[catOf(t)]?.name, isAmrap(t) ? 'crossfit' : ''].join(' '));
     return words.every((w) => hay.includes(w));
   });
 }
@@ -238,7 +255,7 @@ function searchView(state, q, cat, minutes) {
     if (n) {
       return emptyState({
         icon: 'grid',
-        title: `Nada en ${CATEGORIES[cat]?.name || 'esta categoría'}`,
+        title: `Nada en ${CATS[cat]?.name || 'esta categoría'}`,
         text: `Hay ${n} ${n === 1 ? 'clase' : 'clases'} para «${q}» en otras categorías.`,
         action: '<button type="button" class="btn btn--secondary" data-cat="all">Buscar en todas</button>',
       });
