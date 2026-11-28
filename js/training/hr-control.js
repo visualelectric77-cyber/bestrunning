@@ -15,6 +15,8 @@
 // 6. Calentar, vuelta a la calma y caminar no se ajustan por pulso; la vuelta a la calma nunca va más rápida que lo
 //    que vienes corriendo (calmCaps), y el trote nunca baja más de 1,0 (0,6 con exigente) de tu velocidad de trote
 //    (1,2 si es una recuperación corta entre esfuerzos).
+// 7. AMRAP: la velocidad de cada ronda la decide tu pulso (amrapRoundSpeed). Con margen, la siguiente sube; al techo,
+//    baja; sin pulso, se queda. Quien corre no toca nada.
 import { equilibrium, simulate, hrAfter, speedForHr, classInputs, fitHrDynamics, starterModel, HR_DT } from './hr-dynamics.js';
 
 const WORK = new Set(['jog', 'run', 'fast']);
@@ -208,6 +210,87 @@ export function calmCaps(segments, fromIndex, curSpeed) {
     prev = Math.min(v, sp);
   }
   return out;
+}
+
+const AMRAP_UP = 0.2;            // lo que sube una ronda con margen…
+const AMRAP_UP_PUSHY = 0.3;      // …con «Entreno exigente», si el margen da para tanto
+const AMRAP_DOWN = 0.2;          // lo que baja al tocar el techo…
+const AMRAP_DOWN_HARD = 0.3;     // …si lo pasó por más de 3 ppm o saltó la alarma de pulso
+const AMRAP_ROOM = 2;            // la ronda siguiente tiene que acabar, como mucho, a 2 ppm del techo de la zona
+const AMRAP_DRIFT = 2;           // ppm que sube el pico de una ronda a la siguiente a la misma velocidad, si no se sabe
+const AMRAP_DRIFT_MAX = 5;
+const AMRAP_SHORT_SEC = 60;      // en rondas de menos de un minuto el pulso no llega a su sitio: 3 ppm de prudencia
+const AMRAP_MAX_OVER = 1.5;      // lo más que el pulso sube la ronda sobre la velocidad planeada…
+const AMRAP_MAX_UNDER = 1.5;     // …y lo más que la baja
+const AMRAP_MIN_READINGS = 6;    // lecturas de pulso de la ronda para fiarse de su pico
+const AMRAP_OVER_REST = 1.0;     // la ronda va siempre, al menos, 1 km/h por encima de su recuperación
+const AMRAP_B = 9;               // ppm por km/h cuando aún no hay modelo tuyo
+
+/**
+ * AMRAP: la velocidad de la ronda siguiente según tu pulso en la que acabas de terminar. Las rondas son el mismo
+ * esfuerzo repetido, así que lo que mejor predice la siguiente es la anterior: se parte del pico de pulso de la ronda
+ * (medido, no simulado), se le suma lo que suele subir de una ronda a otra (lo visto entre las dos últimas, o 2 ppm) y
+ * lo que costaría el cambio de velocidad (los ppm por km/h de tu modelo; 9 si aún no lo hay).
+ *  · Pasaste el techo de la zona, rozaste tu FC máxima o saltó la alarma → la siguiente baja 0,2 (0,3 si fue por mucho).
+ *  · A la misma velocidad ya acabarías a menos de 2 ppm del techo → se queda como está.
+ *  · Con margen de sobra → sube 0,2 (0,3 con «Entreno exigente» si el margen da para tanto).
+ *  · Sin pulso fiable (sin reloj, o menos de 6 lecturas en la ronda) → no se toca nada.
+ * Frenos: nunca más de 1,5 km/h por encima ni por debajo de la velocidad planeada, nunca fuera de los límites de la
+ * cinta y siempre al menos 1 km/h por encima de la recuperación. En las AMRAP que ya suben solas (step > 0, «cada
+ * ronda dos décimas más») el pulso solo puede frenar esa subida o bajar, nunca añadir.
+ * Lo llama el reproductor al pasar de trabajo a recuperación, salvo que quien corre haya tocado − / + en esa ronda
+ * (entonces manda él).
+ *
+ * round: { speed (km/h de la ronda acabada), sec (lo que duró), peak (pico de pulso), readings (lecturas de pulso),
+ * prevPeak (pico de la ronda anterior o null), alarm (saltó la alarma de pulso), cut (km/h que la alarma ya quitó
+ * dentro de la ronda; speed es la que quedó) }; target: { min, max } de la zona de
+ * trabajo (ya con el semáforo y el margen aprendido); base: velocidad planeada de la ronda; step: lo que sube sola por
+ * ronda (0 en casi todas); restSpeed: la de la recuperación.
+ * → { speed, dir: −1 | 0 | 1, why: 'sin-pulso' | 'alarma' | 'techo' | 'justo' | 'margen' | 'tope', next (pico previsto) }
+ */
+export function amrapRoundSpeed(model, { round, target, hrMax = 0, base = null, step = 0, restSpeed = 0, pushy = false, minSpeed = 1, maxSpeed = 20 } = {}) {
+  const cur = Number(round?.speed) || 0;
+  const up = Math.max(0, Number(step) || 0);
+  const planned = r1(cur + up);                      // lo que haría la clase sin mirar el pulso
+  const hold = (why, extra = {}) => ({ speed: limit(planned), dir: Math.sign(limit(planned) - cur), why, ...extra });
+  const lo = Math.max(Number(minSpeed) || 1, (Number(restSpeed) || 0) + AMRAP_OVER_REST, base != null ? base - AMRAP_MAX_UNDER : 0);
+  const hi = Math.min(Number(maxSpeed) || 20, base != null ? base + AMRAP_MAX_OVER : Infinity);
+  function limit(v) { return r1(clamp(v, Math.min(lo, hi), hi)); }
+  if (!(cur > 0)) return { speed: cur, dir: 0, why: 'sin-pulso' };
+  const peak = Number(round.peak);
+  if (!target || !(target.max > target.min) || !(peak >= 40) || !((Number(round.readings) || 0) >= AMRAP_MIN_READINGS)) return hold('sin-pulso');
+
+  const out = (v, why, next) => {
+    const s = limit(v);
+    const dir = Math.sign(r1(s - cur));
+    // el freno (límite de la cinta, ±1,5 sobre lo planeado) se comió el cambio que pedía el pulso
+    const capped = Math.abs(s - r1(v)) > 0.05;
+    return { speed: s, dir, why: capped && why !== 'justo' ? 'tope' : why, next: Math.round(next) };
+  };
+  const b = model && !model.starter && model.b >= 4 && model.b <= 16 ? model.b : AMRAP_B;
+  const prev = Number(round.prevPeak);
+  const drift = prev >= 40 ? clamp(peak - prev, 0, AMRAP_DRIFT_MAX) : AMRAP_DRIFT;
+  const lag = (Number(round.sec) || 0) < AMRAP_SHORT_SEC ? 3 : 0;
+  const same = peak + drift + lag;                   // pico previsto si la siguiente va a la misma velocidad
+  const ceil = Math.min(target.max, hrMax > 100 ? hrMax - 3 : Infinity);
+
+  // 0 · la alarma ya le bajó la velocidad dentro de la ronda (round.cut km/h): la siguiente se queda en esa, sin un
+  //     segundo recorte por el mismo aviso (el pico se midió, sobre todo, a la velocidad de antes)
+  const cut = Math.max(0, Number(round.cut) || 0);
+  if (round.alarm && cut >= AMRAP_DOWN - 1e-9) return out(cur, 'alarma', same - b * cut);
+  // 1 · se pasó: baja (y en las que suben solas, además, no sube)
+  if (round.alarm || peak >= ceil) {
+    const hard = round.alarm || peak > ceil + 3;
+    return out(cur - (hard ? AMRAP_DOWN_HARD : AMRAP_DOWN), round.alarm ? 'alarma' : 'techo', same - b * (hard ? AMRAP_DOWN_HARD : AMRAP_DOWN));
+  }
+  const room = ceil - AMRAP_ROOM - same;             // ppm que sobran a la misma velocidad
+  // 2 · las que suben solas: el pulso solo decide si esa subida cabe
+  if (up > 0) return room >= b * up ? out(planned, 'margen', same + b * up) : out(cur, 'justo', same);
+  // 3 · a la misma velocidad ya va justo
+  if (room < b * AMRAP_UP) return out(cur, 'justo', same);
+  // 4 · margen: sube
+  const d = pushy && room >= b * AMRAP_UP_PUSHY ? AMRAP_UP_PUSHY : AMRAP_UP;
+  return out(cur + d, 'margen', same + b * d);
 }
 
 const SERIES_MIN_SEC = 45;   // series de 45 s a 3 min: más cortas son arreones (los define la velocidad)

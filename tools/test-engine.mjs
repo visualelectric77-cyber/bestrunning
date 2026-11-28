@@ -497,6 +497,23 @@ const AMRAP_W = (extra = {}, cap = 600) => mkWorkout([
   { zone: 'cooldown', speed: 6.0, incline: 0, sec: 60, label: 'Vuelta a la calma' },
 ], { templateId: 'amrap-test' });
 
+section('AMRAP: la app pone la velocidad de la ronda siguiente (setAmrapWork)', () => {
+  const h = harness(AMRAP_W(), AMT);
+  h.engine.start();
+  h.advance(60.5);
+  ok(h.engine.setAmrapWork(12.5) === false, 'en pleno trabajo no cambia nada');
+  h.advance(120);
+  let s = h.engine.getState();
+  ok(s.amrap.phase === 'rest' && s.amrap.nextSpeed === 12, 'recuperando: la siguiente iba a 12');
+  ok(h.engine.setAmrapWork(12.3) === true && h.engine.getState().amrap.nextSpeed === 12.3, 'recuperando: la siguiente pasa a 12,3');
+  ok(!Object.keys(h.engine.getState().adjustments || {}).length, 'no cuenta como ajuste tuyo');
+  ok(h.engine.getState().currentSpeed === 8, 'la recuperación sigue igual');
+  h.advance(60);
+  s = h.engine.getState();
+  ok(s.amrap.phase === 'work' && s.currentSpeed === 12.3, 'la ronda 2 va a 12,3');
+  ok(h.engine.setAmrapWork(30) === false || h.engine.getState().amrap.nextSpeed <= 18, 'nunca pasa del tope de la cinta');
+});
+
 section('AMRAP: rondas, fases y resultado', () => {
   const h = harness(AMRAP_W(), AMT);
   h.engine.start();

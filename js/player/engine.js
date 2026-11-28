@@ -579,6 +579,21 @@ function makeEngine(workout, opts, snap) {
   }
 
   /**
+   * AMRAP: velocidad de TRABAJO de la ronda que viene, decidida por la app (modo pulso), mientras recuperas. No cuenta
+   * como ajuste tuyo (no toca `adjustments`) ni cambia la recuperación. → true si cambió.
+   */
+  function setAmrapWork(speed) {
+    if (destroyed || (status !== 'running' && status !== 'paused')) return false;
+    catchUp();
+    if (!amrOn() || amr.phase !== 'rest') { flush(); return false; }
+    const v = clampSpeed(Number(speed), treadmill);
+    if (!Number.isFinite(v) || Math.abs(v - amr.work) < 0.05) { flush(); return false; }
+    amr.work = v;
+    flush();
+    return true;
+  }
+
+  /**
    * Velocidad de UN tramo que aún no ha empezado (la recuperación que viene), sin tocar los demás de su zona ni los
    * ajustes de la clase: lo usa el modo pulso para que la recuperación sea de verdad más suave cuando llegas pasado.
    */
@@ -757,7 +772,7 @@ function makeEngine(workout, opts, snap) {
   }
 
   return {
-    start, pause, resume, togglePause, skip, adjustSpeed, setSegmentSpeed, endTest, finish,
+    start, pause, resume, togglePause, skip, adjustSpeed, setSegmentSpeed, setAmrapWork, endTest, finish,
     getState, snapshot, destroy, tick, getSegments,
   };
 }

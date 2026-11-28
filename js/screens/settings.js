@@ -387,7 +387,7 @@ function profileHtml(s) {
     `, 'En los tramos rápidos y de ritmo la app deja subir más tu pulso antes de bajarte la velocidad (los rápidos, hasta 5 ppm de tu FC máxima), no convierte una sesión dura en suave por un día de pulso alto y sube tus velocidades también cuando valoras «Exigente» y los datos lo respaldan. El pulso sigue mandando: si te pasas de ese techo, te baja. No es un consejo médico: si tienes dudas, consulta antes con tu médico.')}
     ${group('AMRAP', `
       ${toggleRow('st-amrap', 'AMRAP en el plan', 'Una vez por semana, el día duro entre semana es una AMRAP', !!s.plan?.amrap)}
-    `, 'AMRAP: tantas rondas como puedas en un tiempo fijo. Desde esta semana, como mucho una por semana, en el día duro y con su duración; nunca en las semanas de descarga, de test ni en el bloque de una carrera. En cada ronda marca con − / + la velocidad que lleves en la cinta: así cuentan tus metros. Apagado, tu plan es el de siempre; las AMRAP siguen en Clases y en el bonus.')}
+    `, 'AMRAP: tantas rondas como puedas en un tiempo fijo. Desde esta semana, como mucho una por semana, en el día duro y con su duración; nunca en las semanas de descarga, de test ni en el bloque de una carrera. La app pone la velocidad de cada ronda según tu pulso (sube si vas con margen, baja si vas al límite) y Lucía te la dice: tú solo la sigues. Si cambias la cinta por tu cuenta, toca − / +. Apagado, tu plan es el de siempre; las AMRAP siguen en Clases y en el bonus.')}
     <div class="st-group">
       <div class="st-group__title">Tus zonas de pulso</div>
       <div class="list st-hrzones" data-hrzones>${hrZonesHtml(s)}</div>

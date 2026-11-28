@@ -1050,9 +1050,11 @@ function driftVoiceAllowed(now) {
 
 /* AMRAP (js/training/amrap.js): frases fijas grabadas (sin la grabación, la voz calla; en pantalla sale igual) y su
    texto para la voz del sistema. Los cambios de fase usan los avisos de siempre: «Atento, bajamos a…» + la cifra. */
-const AMRAP_CLIPS = { amrapGo: 'amrapgo_1', amrapApp: 'amrapapp_1', amrapEnd: 'amrapend_1', amrapRecord: 'amraprecord_1' };
+const AMRAP_CLIPS = { amrapGo: 'amrapgo_1', amrapApp: 'amrapapp_1', amrapEnd: 'amrapend_1', amrapRecord: 'amraprecord_1', amrapUp: 'amrapup_1', amrapDown: 'amrapdown_1' };
 const AMRAP_TTS = {
-  amrapGo: '¡Empieza la AMRAP! Tantas rondas como puedas. Pon la velocidad que aguantes y márcala en la pantalla.',
+  amrapGo: '¡Empieza la AMRAP! Tantas rondas como puedas. La velocidad la pongo yo, según tu pulso.',
+  amrapUp: 'Vas con margen: esta ronda subimos.',
+  amrapDown: 'Vas al límite: esta ronda bajamos.',
   amrapApp: 'Si cambias la cinta, cámbiala también en la app: así cuentan tus metros.',
   amrapEnd: '¡Tiempo! Se acabó la AMRAP. Mira tus rondas en la pantalla.',
   amrapRecord: '¡Récord! Más rondas que nunca en esta AMRAP.',
@@ -1507,6 +1509,8 @@ export function createCoach(workout, settings = {}) {
       }
       case 'amrapGo':
       case 'amrapApp':
+      case 'amrapUp':
+      case 'amrapDown':
       case 'amrapEnd':
       case 'amrapRecord': {
         const id = AMRAP_CLIPS[kind];
@@ -1581,6 +1585,8 @@ export function createCoach(workout, settings = {}) {
       }
       case 'amrapGo':
       case 'amrapApp':
+      case 'amrapUp':
+      case 'amrapDown':
       case 'amrapEnd':
       case 'amrapRecord': {
         const text = kind === 'amrapEnd' && v.result ? `¡Tiempo! ${v.result}.` : AMRAP_TTS[kind];

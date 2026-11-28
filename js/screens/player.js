@@ -26,7 +26,7 @@ import { effortTolerance, withEffortMargin } from '../training/effort-learn.js';
 import { shouldAsk, checkEffect, CHECK_ANSWERS, CHECK_TIMEOUT_SEC } from '../training/checkin.js';
 import {
   calibrateClass, nextSpeed, seriesSpeed, liveSpeed, pulseTrend, dynModelFrom, effectiveSpeed, REAL_HOLD_DEV,
-  CALM_ZONES, jogFloor, calmCaps, REC_MAX_SEC,
+  CALM_ZONES, jogFloor, calmCaps, REC_MAX_SEC, amrapRoundSpeed,
 } from '../training/hr-control.js';
 import { createVamAssist, vamPreCheck, VAM_TEXT } from '../training/vam-assist.js';
 import { createVamProjection, vamProjectionText } from '../training/vam-projection.js';
@@ -326,7 +326,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
   const checkLog = [];
   let checkOpen = null;
   // AMRAP (js/training/amrap.js): avisos ya dados en esta clase y el resultado del último bloque en pantalla
-  const amrapUi = { go: new Set(), pre: '', beep: '', appSaid: false, adjN: 0, result: null, resultUntil: 0 };
+  const amrapUi = { go: new Set(), pre: '', beep: '', appSaid: false, adjN: 0, result: null, resultUntil: 0, peak: 0, reads: 0, lastAt: 0, alarmRound: false, alarmCut: 0, adjRound: 0, prevPeak: null, workAt: 0, say: null, raw: [] };
   const cache = {};
   let muted = false;
   let locked = false;
@@ -4228,10 +4228,20 @@ export function mount(el, { params = {}, query = {} } = {}) {
       if (dynModel) { try { dynTrack(st, s, now); } catch (err) { reportOnce(err); } }
       return;
     }
-    // AMRAP: un esfuerzo a tope que manda quien corre. El modo pulso sigue tu pulso, pero no toca la velocidad (ni la
-    // sube ni la baja ni cambia lo que viene); solo la alarma de pulso muy alto puede bajarla.
+    // AMRAP: dentro de la ronda el modo pulso no toca la velocidad (solo la alarma de pulso muy alto puede bajarla); al
+    // acabar cada ronda, amrapAutoRound decide por tu pulso la velocidad de la siguiente.
     if (s.amrap) {
-      if (dynModel) { try { dynTrack(st, s, now); } catch (err) { reportOnce(err); } }
+      if (dynModel) {
+        try {
+          // pico de la ronda de trabajo con las lecturas FILTRADAS del modo pulso (las mismas que st.zonePeak)
+          const at0 = st.dynAt;
+          const tr = dynTrack(st, s, now);
+          if (s.amrap.phase === 'work' && tr && Number.isFinite(tr.hr)) {
+            amrapUi.peak = Math.max(amrapUi.peak, Math.round(tr.hr));
+            if (st.dynAt !== at0) amrapUi.reads++;
+          }
+        } catch (err) { reportOnce(err); }
+      }
       try { amrapHrAlarm(st, s, now); } catch (err) { reportOnce(err); }
       return;
     }
@@ -4303,8 +4313,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
       setText('amRound', work ? `Ronda ${a.round}` : 'Recupera');
       setText('amLeft', amrapLeftText(a));
       setScale('amFill', a.phaseLeftM != null ? 1 - a.phaseLeftM / Math.max(1, a.phaseM) : 1 - a.phaseLeftSec / Math.max(1, a.phaseSecTotal));
-      // el recordatorio de marcar la velocidad, solo hasta que la toque en esta AMRAP
-      setText('amHint', manualAdj.n === amrapUi.adjN ? 'Marca con − / + la velocidad de tu cinta' : '');
+      setText('amHint', '');
       setText('zoneName', work ? `TRABAJO · ${a.workM} M` : 'RECUPERA');
     } else if (res) {
       box.classList.remove('is-rest');
@@ -4330,9 +4339,24 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (!amrapUi.go.has(a.index)) {
       amrapUi.go.add(a.index);
       amrapUi.adjN = manualAdj.n;
+      amrapRoundReset(true);
+      // Corriendo no se puede pensar ni pulsar: la app manda la velocidad de cada ronda (por pulso, amrapAutoRound) y
+      // Lucía la dice en cada cambio. Sin aviso en pantalla; la frase de arranque grabada sigue hasta tener la nueva.
       coachCall('say', 'amrapGo', {});
-      notify('AMRAP: pon la velocidad que aguantes y márcala aquí con − / +', { icon: 'bolt', duration: 6500 });
       diagMark('amrap.inicio', { i: a.index, tope: a.cap, m: a.workM });
+    }
+    // pico de pulso de la ronda de trabajo en curso (decide la velocidad de la siguiente, amrapAutoRound)
+    if (a.phase === 'work' && !dynModel) {
+      // sin modelo de pulso (no debería pasar: dynModelFrom da el inicial), las lecturas tal cual
+      const h = liveHr();
+      const at = Number(h?.at) || 0;
+      if (h && Number(h.bpm) > 0 && Date.now() - (at || Date.now()) < 10000 && at !== amrapUi.lastAt) {
+        // lecturas crudas: el pico es el máximo de la MEDIANA de las 3 últimas (una lectura suelta no baja la ronda)
+        amrapUi.lastAt = at;
+        amrapUi.reads++;
+        amrapUi.raw = amrapUi.raw.concat(Number(h.bpm)).slice(-3);
+        if (amrapUi.raw.length === 3) amrapUi.peak = Math.max(amrapUi.peak, [...amrapUi.raw].sort((x, y) => x - y)[1]);
+      }
     }
     // si el tope llega antes que el cambio de fase, ya avisa el cambio de tramo de siempre
     if (a.capLeft <= a.phaseLeftSec + 1) return;
@@ -4362,6 +4386,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
       applySegment(s, { reason: 'adjust' });
       const toRest = d.phase === 'rest';
       if (!toRest) boxRes = null;
+      // ronda hecha: la app decide por pulso la velocidad de la siguiente (el preaviso y el «Ahora» ya la dicen)
+      if (toRest) { try { amrapAutoRound(s); } catch (err) { reportOnce(err); } } else amrapRoundReset();
       sceneEvent('amrapPhase', { phase: d.phase, round: d.round, rounds: d.rounds, speed: d.speed, zone: d.zone });
       doBeep('go');
       timerHaptic(toRest ? 'medium' : 'heavy');
@@ -4370,12 +4396,9 @@ export function mount(el, { params = {}, query = {} } = {}) {
         zone: d.zone, speed: d.speed, dir: d.speed < d.prevSpeed ? 'down' : 'up', fromHard: toRest,
         dur: toRest ? (a.restSec || `${a.restM} metros`) : `${a.workM} metros`,
       });
-      // «Ronda hecha» ya lo dicen Lucía y la placa (2 hechas): sin rótulo flotante, que caía encima de la velocidad
-      if (!toRest && d.rounds === 1 && !amrapUi.appSaid && manualAdj.n === amrapUi.adjN) {
-        // primera ronda sin tocar la velocidad: una vez por clase, el recordatorio de marcarla en la app
-        amrapUi.appSaid = true;
-        coachCall('say', 'amrapApp', {});
-      }
+      if (amrapUi.say) { coachCall('say', amrapUi.say, {}); amrapUi.say = null; }
+      // «Ronda hecha» ya lo dicen Lucía y la placa (2 hechas): sin rótulo flotante, que caía encima de la velocidad.
+      // Sin recordatorios de marcar la velocidad: la app manda (ver amrapTick).
       persist();
       return;
     }
@@ -4407,6 +4430,64 @@ export function mount(el, { params = {}, query = {} } = {}) {
     amrapHud(s);
   }
 
+  /** Empieza una ronda de trabajo: pico de pulso a cero, sin alarma y sin toques tuyos todavía. */
+  function amrapRoundReset(newBlock = false) {
+    amrapUi.peak = 0;
+    amrapUi.reads = 0;
+    amrapUi.lastAt = 0;
+    amrapUi.alarmRound = false;
+    amrapUi.alarmCut = 0;
+    amrapUi.raw = [];
+    amrapUi.adjRound = manualAdj.n;
+    amrapUi.workAt = Number(engine?.getState?.().totalElapsed) || 0;
+    if (newBlock) amrapUi.prevPeak = null;
+  }
+
+  /**
+   * Al acabar una ronda (pasa a recuperar): la velocidad de trabajo de la siguiente la decide tu pulso de esta
+   * (amrapRoundSpeed, js/training/hr-control.js). Así sigue siendo «tantas rondas como puedas» sin que tengas que tocar
+   * nada: el preaviso y el «Ahora» ya dicen la velocidad nueva. Si tocaste − / + en la ronda, manda lo tuyo. Sin pulso
+   * fiable o con el modo pulso apagado, no cambia nada.
+   */
+  function amrapAutoRound(s) {
+    const a = s.amrap;
+    let off = false;
+    try { off = localStorage.getItem('ritmup.hrcoach') === 'off'; } catch { off = false; }
+    const peak = amrapUi.peak || null;
+    const finish = () => { if (peak) amrapUi.prevPeak = peak; amrapRoundReset(); };
+    if (!a || a.phase !== 'rest' || off || manualAdj.n !== amrapUi.adjRound) { finish(); return; }
+    const segs = engine.getSegments?.() || workout.segments || [];
+    const am = segs[a.index]?.amrap;
+    const step = Number(am?.step) || 0;
+    const nx = Number(engine.getState().amrap?.nextSpeed);
+    const cur = Number.isFinite(nx) ? Math.round((nx - step) * 10) / 10 : Number(am?.workSpeed);
+    if (!am || !(cur > 0)) { finish(); return; }
+    const prof = getState().profile || {};
+    let target = null;
+    const sec = Math.max(0, (Number(s.totalElapsed) || 0) - amrapUi.workAt);
+    try { target = segHrTarget({ ...s.segment, zone: a.nextZone || am.workZone, sec }); } catch { target = null; }
+    const tm = getState().treadmill || {};
+    let hrMax = Number(prof.hrMax) || 0;
+    if (!hrMax) { try { hrMax = Number(hrMaxFromAge(prof.age)) || 0; } catch { hrMax = 0; } }
+    const r = amrapRoundSpeed(dynModel, {
+      round: { speed: cur, sec, peak, readings: amrapUi.reads, prevPeak: amrapUi.prevPeak, alarm: amrapUi.alarmRound, cut: amrapUi.alarmCut },
+      target, hrMax, base: Number(am.workSpeed) || null, step, restSpeed: Number(a.speed) || Number(am.restSpeed) || 0,
+      pushy: isHardEffort(prof), minSpeed: Number(tm.minSpeed) || 1, maxSpeed: Number(tm.maxSpeed) || 20,
+    });
+    diagMark('amrap.ronda', { kmh: r?.speed, era: cur, pico: peak || 0, lect: amrapUi.reads, prev: r?.next, por: r?.why });
+    // r.speed es la velocidad FINAL de la ronda siguiente (con su step dentro); el motor suma step al empezarla, así que
+    // se le pasa sin él (mismo resultado que fijarla «sin sumar step»)
+    const want = Number(r?.speed) - step;
+    if (r && Number.isFinite(want) && Math.abs(want - cur) >= 0.05 && engine.setAmrapWork(want)) {
+      applySegment(engine.getState(), { reason: 'adjust' });
+      persist();
+      // Lucía lo dice justo después del «Trote. Recupera…» (la cifra, en el pre-aviso de siempre)
+      if (r.dir > 0 && r.why === 'margen') amrapUi.say = 'amrapUp';
+      else if (r.dir < 0 && (r.why === 'techo' || r.why === 'alarma')) amrapUi.say = 'amrapDown';
+    }
+    finish();
+  }
+
   /** Dentro de una AMRAP, del modo pulso solo actúa la alarma de pulso muy alto (baja la velocidad y lo dice). */
   function amrapHrAlarm(st, s, now) {
     const seg = s.segment;
@@ -4423,6 +4504,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
     let applied = 0;
     for (let i = 0; i < r.tenths; i++) if (doAdjust(r.dir, 'hrAdjust', { dir: r.dir, alarm: true })) applied++;
     if (!applied) return;
+    amrapUi.alarmRound = true;
+    amrapUi.alarmCut = Math.round((amrapUi.alarmCut + applied / 10) * 10) / 10; // lo que ya bajó dentro de la ronda
     hrCoachAdj[seg.zone] = Math.round(((hrCoachAdj[seg.zone] || 0) + r.dir * applied / 10) * 10) / 10;
     diagMark('pulso.ajuste', { dir: r.dir, kmh: applied / 10, ppm: r.avg, amrap: 1 });
     notify(`Pulso muy alto (${r.avg}): bajamos ${fmt.speed(applied / 10)} km/h`, { icon: 'heart', duration: 4200 });

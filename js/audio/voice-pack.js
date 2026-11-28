@@ -65,7 +65,11 @@ const GROUPS = {
   checkok: ['Perfecto. Sigue así.'],
   // AMRAP («tantas rondas como puedas», js/training/amrap.js): al empezar el bloque, recordatorio de marcar la velocidad
   // en la app (los metros son velocidad de la clase × tiempo), final y récord. Los cambios de fase usan up/down/now_*.
-  amrapgo: ['¡Empieza la AMRAP! Tantas rondas como puedas. Pon la velocidad que aguantes y márcala en la pantalla.'],
+  amrapgo: ['¡Empieza la AMRAP! Tantas rondas como puedas. La velocidad la pongo yo, según tu pulso.'],
+  // al acabar cada ronda, si el pulso cambia la siguiente (js/training/hr-control.js amrapRoundSpeed); la cifra la dice
+  // después el pre-aviso de siempre
+  amrapup: ['Vas con margen: esta ronda subimos.'],
+  amrapdown: ['Vas al límite: esta ronda bajamos.'],
   amrapapp: ['Si cambias la cinta, cámbiala también en la app: así cuentan tus metros.'],
   amrapend: ['¡Tiempo! Se acabó la AMRAP. Mira tus rondas en la pantalla.'],
   amraprecord: ['¡Récord! Más rondas que nunca en esta AMRAP.'],

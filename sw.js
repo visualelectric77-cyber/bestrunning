@@ -2,8 +2,8 @@
 // VERSION, BUILD y ASSETS los reescribe tools/precache.mjs. El audio nunca va en el precache: música (br-music) y
 // packs de voz (br-audio) se guardan al usarlos o con «Descargar música para usar sin conexión», y se sirven con
 // soporte de rangos (206), que es lo que pide <audio> en Safari.
-const VERSION = '1.42.3';
-const BUILD = '2722993bc2';
+const VERSION = '1.43.0';
+const BUILD = 'e59848c272';
 const SHELL_CACHE = `br-shell-${VERSION}-${BUILD}`;
 const AUDIO_CACHE = 'br-audio';
 const MUSIC_CACHE = 'br-music';
@@ -324,7 +324,8 @@ async function warmVoicePacks() {
 
 // Clips de voz corregidos (mp3 cache-first): al activarse una versión nueva se borra la copia guardada para que se
 // baje la buena. eva/set_1: llevaba un «¡Ah!» delante («¡Ah, pon la cinta a…!» sonaba «a, a…»).
-const STALE_AUDIO = ['/audio/packs/eva/set_1.mp3'];
+// lucia/amrapgo_1: regrabado el 28 nov 2026 (ya no dice «márcala en la pantalla»: la velocidad la pone la app por tu pulso).
+const STALE_AUDIO = ['/audio/packs/eva/set_1.mp3', '/audio/packs/lucia/amrapgo_1.mp3'];
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
