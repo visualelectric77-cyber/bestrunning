@@ -1038,6 +1038,12 @@ body:has(.pl--live) #toast-root .toast--action { display: none; }
   gap: 8px;
 }
 .hud-check[hidden] { display: none; }
+/* «¿Cómo vas?» siempre por ENCIMA de lo de abajo, en cualquier mundo y pantalla: por delante de todo (perfil de la
+   clase de la retransmisión y del box, resultado del box…) y, en vertical con el perfil abajo, justo encima de él */
+.hud-check { position: relative; z-index: 6; background: var(--plate-solid); }
+@media (orientation: portrait) {
+  .pl.is-bcast .hud-check { margin-bottom: 80px; }
+}
 .hud-check.is-in { animation: sm-fade-up 260ms var(--ease-out) both; }
 .hud-check__q { grid-column: 1 / -1; font: 600 var(--fs-footnote)/1.1 var(--font); letter-spacing: 0.04em; text-transform: uppercase; color: var(--lbl); text-align: center; }
 .hud-check__b {
