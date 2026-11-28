@@ -4437,7 +4437,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (!engine || countingDown) return false;
     const s0 = engine.getState();
     if (s0.inTestStage || (s0.status !== 'running' && s0.status !== 'paused')) return false;
-    if (s0.status === 'running') showCtl();
+    // − / + están siempre a la vista: tocarlos ya no saca el resto de controles (en retransmisión y en el box eso
+    // movía el marcador justo debajo del dedo)
     const changed = engine.adjustSpeed(dir * 0.1);
     // Has tocado la velocidad a mano: de esta clase no se aprende la corrección reloj → cinta
     if (changed && sayKind === 'adjust') speedTrack?.touch();

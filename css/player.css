@@ -597,6 +597,13 @@
 .pl.is-ctl .hud-tools,
 .pl.is-ctl .hud-ctl,
 .pl.is-ctl .hud-adj { opacity: 1; pointer-events: auto; transform: none; }
+/* − / + de la velocidad: SIEMPRE a mano mientras corres o en pausa (sacarlos con un toque y pulsar con otro era un
+   engorro en plena serie); fuera con la pantalla bloqueada, en la cuenta atrás y en el cierre */
+.pl[data-status="running"] .hud-adj,
+.pl[data-status="paused"] .hud-adj { opacity: 1; pointer-events: auto; transform: none; }
+.pl.is-locked .hud-adj,
+.pl.is-cd .hud-adj,
+.pl.is-finale .hud-adj { opacity: 0; pointer-events: none; }
 
 /* Bugs de retransmisión (KM · MITAD · SERIE · RÉCORD): entran por la derecha, 3 s, y salen */
 .hud-bugs {
@@ -2187,7 +2194,17 @@ body:has(.pl--live) #toast-root .toast--action { display: none; }
 /* ajuste ±0,1 km/h: aparece con los controles (al tocar), en columna a la derecha del marcador (+ arriba, − abajo) */
 .bc-adj { position: absolute; left: calc(100% + 10px); top: 30px; display: flex; flex-direction: column; gap: 10px; }
 .bc .bc-adjbtn { position: static; margin: 0; width: 48px; height: 48px; pointer-events: none; }
-.pl.is-ctl .bc .bc-adjbtn { pointer-events: auto; }
+.pl.is-ctl .bc .bc-adjbtn,
+.pl[data-status="running"] .bc .bc-adjbtn,
+.pl[data-status="paused"] .bc .bc-adjbtn { pointer-events: auto; }
+.pl.is-locked .bc .bc-adjbtn, .pl.is-cd .bc .bc-adjbtn { pointer-events: none; }
+/* siempre visibles, con el marcador grande (escalado) a la derecha no caben: en fila debajo del marcador, − y +, y los
+   rótulos de momento bajan un poco para no taparlos (el box los coloca a su manera, css/hud-box.css) */
+@media (orientation: portrait) {
+  .pl.is-bcast:not(.is-box) .bc-adj { left: auto; right: 0; top: calc(100% + 8px); flex-direction: row-reverse; }
+  .pl.is-bcast:not(.is-box) .hud-bugs { transform: translateY(384px); }
+  .pl.is-bcast.is-ctl:not(.is-box) .hud-bugs { transform: translateY(352px); }
+}
 /* pulso: estado (en zona / alto / bajo / subiendo…), objetivo, barra con tu rango y la marca de dónde vas, media */
 .bc-hr { margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(255, 255, 255, .12); --b0: 0%; --bw: 0%; --m: 0%; --tz: #30d158; }
 .bc-hr__top { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
