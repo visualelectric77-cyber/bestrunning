@@ -713,6 +713,8 @@ export async function createTheme(ctx) {
           } else setLook(1.0, 1.0, 0.14, zc, 'w' + am.round, true);
         } else if (last) setLook(0.2, 0.75, 0.6, red, 'r' + am.round, true);
         else setLook(0.1, 0.34, 1.0, zc, 'r' + am.round, true);
+      } else if (amrap.blockGlow() === 'record') {
+        setLook(1.05, 1.1, 0.4, gold, 'rec-bloque', true);       // récord al cerrar el bloque: la nave se enciende entera
       } else {
         const work = WORKY[zone] ? 1 : 0;
         setLook(work ? 0.9 : 0.24, work ? 0.9 : 0.5, work ? 0.2 : 0.85, zc, 'z' + f.segIndex, true);
@@ -732,6 +734,6 @@ export async function createTheme(ctx) {
     },
     resize(sz) { runner.resize(sz); },
     dispose() { amrap.dispose(); ctx.scene.background = null; },
-    _debug: { get S() { return S; }, U, GAIN, HAZE, look, now, modMat, floorMat, wallMats, glowMat, coneMat, shaftMat, tris: { a: modA.tris, b: modB.tris, struct: modA.structTris } },
+    _debug: { get S() { return S; }, amrap, get am() { return am; }, U, GAIN, HAZE, look, now, modMat, floorMat, wallMats, glowMat, coneMat, shaftMat, tris: { a: modA.tris, b: modB.tris, struct: modA.structTris } },
   };
 }

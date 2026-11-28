@@ -90,6 +90,31 @@ export function createAmrap(ctx, kit) {
     }
     clockTex.needsUpdate = true;
   }
+  /** Resultado del bloque en el mismo reloj: rondas en verde y «+ metros» en rojo. */
+  function drawResult(rounds, extraM) {
+    const key = `res|${rounds}|${extraM}`;
+    if (key === clockKey) return; clockKey = key;
+    const g = clockCv.getContext('2d');
+    g.shadowBlur = 0; g.fillStyle = '#030303'; g.fillRect(0, 0, 768, 224);
+    const y = 30, h = 164, w = 92, t = 20;
+    g.shadowColor = '#35ff70';
+    const r = Math.max(0, Math.min(99, rounds | 0));
+    seg7(g, 40, y, w, h, t, r >= 10 ? Math.floor(r / 10) : null, '#48ff7c', '#061407');
+    seg7(g, 40 + w + 18, y, w, h, t, r % 10, '#48ff7c', '#061407');
+    g.shadowColor = '#ff2a12';
+    const m = Math.max(0, Math.min(9999, extraM | 0));
+    const str = String(m);
+    const slots = [null, null, null, null];
+    for (let i = 0; i < str.length; i++) slots[4 - str.length + i] = Number(str[i]);
+    let x = 300;
+    for (let i = 0; i < 4; i++) {
+      const plus = m < 1000 && i === 3 - str.length;
+      seg7(g, x, y, w, h, t, plus ? null : slots[i], '#ff341c', '#170504');
+      if (plus) { g.fillStyle = '#ff341c'; g.shadowBlur = 16; g.fillRect(x + 14, y + h / 2 - 9, w - 28, 18); g.fillRect(x + w / 2 - 9, y + h / 2 - 32, 18, 64); }
+      x += w + 16 + (i === 1 ? 34 : 0);
+    }
+    clockTex.needsUpdate = true;
+  }
   const mkClockMat = () => new THREE.ShaderMaterial({
     uniforms: { ...U, uMap: { value: clockTex }, uGain: { value: 3.2 } },
     vertexShader: FLAT,
@@ -321,6 +346,8 @@ void main() {
   // ───────────────────────── estado ─────────────────────────
   let gateW = null, lastS = 0, finClock = 0, finS = null, lastAm = null, shownRound = 1;
   const BOARD_D = 10.5;
+  const RES_D = 38;        // m por delante donde aparece el pórtico con el resultado del bloque
+  let resGate = null;
 
   function placeMarks(S, dist) {
     // múltiplos de 50 m contando hacia el pórtico; los tres más cercanos por delante
@@ -337,8 +364,31 @@ void main() {
     for (; used < marks.length; used++) marks[used].m.visible = false;
   }
 
+  // Un LED a medias compite con el marcador de la app: el reloj de arriba se APAGA en cuanto su borde superior entra
+  // bajo la placa (en vertical), y cada marcador lateral antes de que lo corte el borde de la pantalla.
+  function leds(f, gain, dt) {
+    const pz = portal.position.z + 0.19;
+    let kTop = 1;
+    if (f.portrait) {
+      let lim = 0.33;
+      const H = Math.max(1, ctx.hud.height || 0), W = Math.max(1, ctx.hud.width || 0);
+      for (const r of ctx.hud.rects || []) if (r.y < H * 0.25 && r.w > W * 0.5) lim = Math.max(lim, (r.y + r.h) / H + 0.015);
+      tmpV.set(0, 3.8, pz).project(ctx.camera);
+      const top = (1 - tmpV.y) / 2;
+      kTop = tmpV.z > 1 ? 0 : clamp01((top - lim) / 0.02);
+    }
+    const edge = (x) => { tmpV.set(x, 1.5, pz).project(ctx.camera); return tmpV.z > 1 ? 0 : 1 - clamp01((Math.abs(tmpV.x) - 0.9) / 0.07); };
+    const kL = edge(-(WING_L + 0.56)), kR = edge(WING_R + 0.92);
+    const ease = (u, k) => { u.value = dt > 0 ? damp(u.value, gain * k, 9, dt) : gain * k; };
+    ease(clockMat.uniforms.uGain, kTop); ease(wingMatL.uniforms.uGain, kL); ease(wingMatR.uniforms.uGain, kR);
+    haloMat.uniforms.uK.value = 0.5 * clockMat.uniforms.uGain.value / 3.2;
+  }
+
   return {
     isRecord: () => !!(result && result.isRecord),
+    /** Tras cerrar un bloque: 'record' | 'done' durante unos segundos (la nave lo celebra), o null. */
+    _dbg: () => ({ resGate, gateW, lastS, portal: portal.visible, pz: portal.position.z, result }),
+    blockGlow: () => (resGate && resGate.clock < 12 ? (resGate.record ? 'record' : 'done') : null),
     finaleClock: () => finClock,
     update(f, { S, am }) {
       const dt = f.dt;
@@ -360,23 +410,7 @@ void main() {
         drawClock(am.round, am.capLeft);
         const last = am.capLeft <= 60;
         const gain = 3.2 * (last && !f.reducedMotion ? 0.85 + 0.3 * Math.pow(1 - (am.capLeft % 1), 2) : 1);
-        // Un LED a medias compite con el marcador de la app: el reloj de arriba se APAGA en cuanto su borde superior
-        // entra bajo la placa (en vertical), y cada marcador lateral antes de que lo corte el borde de la pantalla.
-        const pz = portal.position.z + 0.19;
-        let kTop = 1;
-        if (f.portrait) {
-          let lim = 0.33;
-          const H = Math.max(1, ctx.hud.height || 0), W = Math.max(1, ctx.hud.width || 0);
-          for (const r of ctx.hud.rects || []) if (r.y < H * 0.25 && r.w > W * 0.5) lim = Math.max(lim, (r.y + r.h) / H + 0.015);
-          tmpV.set(0, 3.8, pz).project(ctx.camera);
-          const top = (1 - tmpV.y) / 2;
-          kTop = tmpV.z > 1 ? 0 : clamp01((top - lim) / 0.02);
-        }
-        const edge = (x) => { tmpV.set(x, 1.5, pz).project(ctx.camera); return tmpV.z > 1 ? 0 : 1 - clamp01((Math.abs(tmpV.x) - 0.9) / 0.07); };
-        const kL = edge(-(WING_L + 0.56)), kR = edge(WING_R + 0.92);
-        const ease = (u, k) => { u.value = dt > 0 ? damp(u.value, gain * k, 9, dt) : gain * k; };
-        ease(clockMat.uniforms.uGain, kTop); ease(wingMatL.uniforms.uGain, kL); ease(wingMatR.uniforms.uGain, kR);
-        haloMat.uniforms.uK.value = 0.5 * clockMat.uniforms.uGain.value / 3.2;
+        leds(f, gain, dt);
         gateLine.m.visible = portal.visible; gateLine.m.position.z = -srel;
         placeMarks(S, am.phase === 'work' ? srel : null);
         if (restLeft != null) {
@@ -385,6 +419,17 @@ void main() {
           paintText(startDc, String(am.round), 'RONDA');
           startDc.m.material.uniforms.uA.value = 0.92;
         } else { startLine.m.visible = false; startDc.m.visible = false; }
+      } else if (resGate && !f.finale) {
+        // el bloque ha terminado: el siguiente pórtico, a 38 m, enseña el RESULTADO (rondas + metros) hasta que lo cruzas
+        resGate.clock += dt;
+        const srel = resGate.W - S;
+        portal.visible = srel > -3; portal.position.z = -srel;
+        drawResult(resGate.rounds, resGate.extraM);
+        leds(f, 3.2 * (resGate.record && !f.reducedMotion ? 1 + 0.16 * Math.sin(resGate.clock * 4.2) : 1), dt);
+        gateLine.m.visible = portal.visible; gateLine.m.position.z = -srel;
+        startLine.m.visible = false; startDc.m.visible = false; placeMarks(S, null);
+        gateW = null;
+        if (srel < -3 || resGate.clock > 60) resGate = null;
       } else {
         portal.visible = false; gateLine.m.visible = false; startLine.m.visible = false; startDc.m.visible = false; placeMarks(S, null);
         if (!am) gateW = null;
@@ -411,7 +456,8 @@ void main() {
     },
     event(type, data = {}) {
       if (type === 'amrapEnd') result = { rounds: data.rounds | 0, extraM: data.extraM | 0, best: data.best || null, isRecord: !!data.isRecord, cap: data.cap, workM: data.workM, restSec: data.restSec, restM: data.restM };
-      if (type === 'seek') { gateW = null; }
+      if (type === 'amrapEnd' && !data.skipped) resGate = { W: lastS + RES_D, clock: 0, rounds: data.rounds | 0, extraM: data.extraM | 0, record: !!data.isRecord };
+      if (type === 'seek') { gateW = null; resGate = null; }
     },
     /** Plano final: corte a la pizarra, con un acercamiento muy lento. */
     finaleShot(T, s) {

@@ -856,7 +856,7 @@ const LAB_BOX_KEY = 'ritmup.box';
 const labBoxOn = () => safe(() => localStorage.getItem(LAB_BOX_KEY) === 'on', false);
 function labHtml() {
   return group('Laboratorio', `${toggleRow('st-lab-box', 'Box de CrossFit (beta)',
-    'Actívalo y empieza una clase AMRAP (en Clases › Retos): corres por una nave de CrossFit al amanecer, con un pórtico que cruzas al acabar cada ronda, y un marcador grande arriba con tu velocidad, la ronda, los metros que quedan y el tope', labBoxOn())}
+    'Actívalo y empieza una clase AMRAP (en Clases › AMRAP): corres por una nave de CrossFit al amanecer, con un pórtico que cruzas al acabar cada ronda, y un marcador grande arriba con tu velocidad, la ronda, los metros que quedan y el tope', labBoxOn())}
     ${toggleRow('st-lab-bc', 'Modo retransmisión (beta)',
     'Actívalo y empieza una clase: corres en el Estadio de noche bajo la lluvia y tus datos salen arriba como en una retransmisión de televisión, con el perfil de la clase abajo. Toca la pantalla para ver los controles', labBcOn())}
     ${toggleRow('st-lab-head', 'Sigue tu cabeza (beta)',

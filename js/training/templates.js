@@ -1467,7 +1467,7 @@ T({
    metros. La velocidad la marcas tú con + / − en la app (la misma que pongas en la cinta): cuanto más rápido, antes
    acaba cada parte y más rondas caben. El tramo del bloque va como «correr» (la media de la ronda); el motor lleva la
    zona y la velocidad de cada fase. `planOnly`: fuera del sorteo del plan; las coloca el plan solo con el interruptor
-   de Perfil (planner.js, como mucho una por semana en el día duro), y salen en Clases y en el bonus. */
+   de Perfil (planner.js, como mucho una por semana en el día duro), y salen en Clases (categoría propia «AMRAP», js/screens/library.js) y en el bonus. */
 const AMRAP_T = { category: 'challenge', planOnly: true, family: 'amrap', intensity: 'hard', durations: ALL };
 
 /** Tramo AMRAP de `cap` segundos. o: { workM, work, workZone?, restSec | restM, rest, restZone?, step?, incline?, label?, block?, cue? } */
