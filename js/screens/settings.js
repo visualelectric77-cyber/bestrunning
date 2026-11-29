@@ -854,8 +854,23 @@ const labBcOn = () => safe(() => localStorage.getItem(LAB_BC_KEY) === 'on', fals
    las clases AMRAP van en el box (js/player/scene3d/themes/box.js) con su marcador (js/player/hud-box.js). */
 const LAB_BOX_KEY = 'ritmup.box';
 const labBoxOn = () => safe(() => localStorage.getItem(LAB_BOX_KEY) === 'on', false);
+/* Ruta real (beta, app nativa con la capacidad 'realroute'): correr por calles reales con Look Around de Apple Maps.
+   La pantalla es nativa (native/BestRunning/RealRoute/); la página solo la abre con el mensaje 'realroute.open'. En
+   Safari o en una app sin esa capacidad, la fila no sale. */
+const LAB_RR_KEY = 'ritmup.realroute';
+const RR_CAP = 'realroute';
+const labRrOn = () => safe(() => localStorage.getItem(LAB_RR_KEY) === 'on', false);
+const rrAvailable = () => safe(() => { const c = isNative() ? nativeStatus()?.caps : null; return Array.isArray(c) && c.includes(RR_CAP); }, false);
+const openRealRoute = () => safe(() => nativePost('realroute.open', {}), false);
+function rrHtml() {
+  if (!rrAvailable()) return '';
+  const on = labRrOn();
+  return `${toggleRow('st-lab-rr', 'Ruta real (beta)',
+    'Corre por calles reales con Look Around de Apple Maps: eliges origen y destino y las imágenes avanzan con tu velocidad. Aún no va con la cinta: la velocidad se marca con un deslizador', on)}
+    ${on ? `<div class="list__row st-row"><button type="button" class="btn btn--secondary btn--block" data-st="realroute">${icon('route', 18)}<span>Abrir Ruta real</span></button></div>` : ''}`;
+}
 function labHtml() {
-  return group('Laboratorio', `${toggleRow('st-lab-box', 'Box de CrossFit (beta)',
+  return group('Laboratorio', `${rrHtml()}${toggleRow('st-lab-box', 'Box de CrossFit (beta)',
     'Actívalo y empieza una clase AMRAP (en Clases › AMRAP): corres por una nave de CrossFit al amanecer, con un pórtico que cruzas al acabar cada ronda, y un marcador grande arriba con tu velocidad, la ronda, los metros que quedan y el tope', labBoxOn())}
     ${toggleRow('st-lab-bc', 'Modo retransmisión (beta)',
     'Actívalo y empieza una clase: corres en el Estadio de noche bajo la lluvia y tus datos salen arriba como en una retransmisión de televisión, con el perfil de la clase abajo. Toca la pantalla para ver los controles', labBcOn())}
@@ -2886,10 +2901,16 @@ const PAGES = {
       } else if (id === 'st-lab-yt') {
         haptic('selection');
         safe(() => { if (v) localStorage.setItem(LAB_YT_KEY, 'on'); else localStorage.removeItem(LAB_YT_KEY); });
+      } else if (id === 'st-lab-rr') {
+        haptic('selection');
+        safe(() => { if (v) localStorage.setItem(LAB_RR_KEY, 'on'); else localStorage.removeItem(LAB_RR_KEY); });
+        ctx.render();
+        if (v) openRealRoute();
       }
     },
     action(name, el, ctx) {
       if (name === 'demo3d') fire(() => runDemo3d(ctx, el));
+      else if (name === 'realroute') { haptic('selection'); openRealRoute(); }
       else if (name === 'intro') {
         const v = INTRO_OPTS.some((o) => o.value === el.dataset.intro) ? el.dataset.intro : 'always';
         ctx.body.querySelectorAll('[data-intro]').forEach((r) => {
