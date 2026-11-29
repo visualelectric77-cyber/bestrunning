@@ -1,5 +1,5 @@
 // Pruebas de «Ruta real» como clase (js/training/route-class.js): node tools/test-route-class.mjs
-import { normalizeRoute, saveRoute, loadRoute, inclineBlocks, routeGain, buildRouteWorkout, isRouteTemplate, saveCatalog, loadCatalog, applyRouteWorld, worldWorkoutId, worldEligible, parseWorldTemplate } from '../js/training/route-class.js';
+import { normalizeRoute, saveRoute, loadRoute, inclineBlocks, routeGain, buildRouteWorkout, isRouteTemplate, saveCatalog, loadCatalog, applyRouteWorld, worldWorkoutId, worldEligible, parseWorldTemplate, worldRouteKm } from '../js/training/route-class.js';
 import { buildWorkout } from '../js/training/generator.js';
 import { TEMPLATES } from '../js/training/templates.js';
 import { workoutFromId } from '../js/training/generator.js';
@@ -109,6 +109,40 @@ const base0 = buildWorkout(TEMPLATES[0].id, { minutes: 30, seed: 1, levels: LV, 
 const flatW = applyRouteWorld(base0, loadRoute('valmar', st), { treadmill: { ...TM, hasIncline: false } });
 ok(flatW && flatW.segments.length === base0.segments.length && flatW.segments.every((x, i) => x.incline === base0.segments[i].incline && x.speed === base0.segments[i].speed), 'sin inclinación en la cinta, la clase queda igual (solo el mapa)');
 ok(applyRouteWorld(w, loadRoute('valmar', st), { treadmill: TM }) === null, 'una clase de ruta no admite mundo ruta');
+
+// mundo ruta: el mapa sigue el punto de la CLASE (no los km corridos): saltar de tramo a mano también lo mueve
+{
+  const km = flatW.realroute.km;
+  const n = flatW.segments.length;
+  const planKm = flatW.segments.reduce((a, x) => a + (x.speed * x.sec) / 3600, 0);
+  const k0 = worldRouteKm(flatW, 0, 0);
+  ok(Math.abs(k0 - Math.max(0, km - planKm)) < 1e-9, `mapa: sale donde toca para acabar en la meta (${k0.toFixed(3)} km)`);
+  ok(Math.abs(worldRouteKm(flatW, n - 1, flatW.segments[n - 1].sec) - km) < 1e-9, 'mapa: al acabar la clase, en la meta');
+  let prev = -1; let mono = true;
+  for (let i = 0; i < n; i++) for (const f of [0, 0.5, 1]) { const x = worldRouteKm(flatW, i, flatW.segments[i].sec * f); if (x < prev - 1e-9) mono = false; prev = x; }
+  ok(mono, 'mapa: nunca va hacia atrás al avanzar la clase');
+  // con el motor: saltar un tramo entero mueve el mapa lo que mide ese tramo, aunque no se haya corrido
+  const ck = { t: 5_000_000 };
+  const e2 = createEngine(flatW, { now: () => ck.t, autoTick: false, treadmill: TM });
+  e2.start();
+  ck.t += 2000; e2.tick();
+  const s1 = e2.getState();
+  const a1 = worldRouteKm(flatW, s1.segIndex, s1.segElapsed);
+  e2.skip(1);
+  const s2 = e2.getState();
+  const a2 = worldRouteKm(flatW, s2.segIndex, s2.segElapsed);
+  const seg = flatW.segments[0];
+  ok(s2.segIndex === 1 && s2.distanceKm < 0.01, 'saltar no suma km corridos');
+  ok(Math.abs((a2 - a1) - ((seg.speed * (seg.sec - 2)) / 3600)) < 0.002, `mapa: al saltar avanza lo que quedaba del tramo (${((a2 - a1) * 1000).toFixed(0)} m)`);
+  e2.skip(-1);
+  const s3 = e2.getState();
+  ok(worldRouteKm(flatW, s3.segIndex, s3.segElapsed) <= a2 + 1e-9, 'mapa: al volver atrás, vuelve');
+  e2.destroy?.();
+  ok(worldRouteKm(null, 0, 0) === 0 && worldRouteKm({ realroute: { km: 5 }, segments: [] }, 0, 0) === 0, 'mapa: sin clase no revienta');
+  // clase más larga que la ruta: espera en la salida y aun así acaba en la meta
+  const long = { realroute: { km: 2, world: true }, segments: [{ speed: 10, sec: 600 }, { speed: 12, sec: 900 }] };
+  ok(worldRouteKm(long, 0, 0) === 0 && Math.abs(worldRouteKm(long, 1, 900) - 2) < 1e-9, 'mapa: clase más larga que la ruta, de la salida a la meta');
+}
 
 // motor: los tramos de ruta acaban por METROS aunque cambie la velocidad
 const clock = { t: 1_000_000 };

@@ -42,7 +42,7 @@ import { createRaceGuide } from '../training/race-guide.js';
 import { createSpeedTracker, createSpeedSim } from '../training/watch-speed.js';
 import { amrapResultText, amrapCompare } from '../training/amrap.js';
 import { boxHudModel, mountBoxHud } from '../player/hud-box.js';
-import { loadRoute, loadCatalog, applyRouteWorld, worldEligible } from '../training/route-class.js';
+import { loadRoute, loadCatalog, applyRouteWorld, worldEligible, worldRouteKm } from '../training/route-class.js';
 
 /** Hápticas que marca el reloj de la clase (cuenta atrás, cambio de tramo, final): en la app nativa las da el
  *  Apple Watch en la muñeca, así que el iPhone no vibra; en Safari se mantienen. */
@@ -5311,11 +5311,12 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   /**
    * Km de la ruta por los que vas. Clase de ruta: 0 en el calentamiento, la ruta entera al acabarla, continuo dentro de
-   * cada tramo. Mundo ruta (clase normal): el punto de salida + lo que llevas corrido, con tope en la meta.
+   * cada tramo. Mundo ruta (clase normal): el punto de la clase en el que estás (worldRouteKm), no los km corridos:
+   * así el mapa también avanza al pasar de tramo a mano y acaba siempre en la meta.
    */
   function rrKm(s) {
     const r = workout.realroute;
-    if (r.world) return Math.max(0, Math.min(r.km, (Number(r.offset) || 0) + (Number(s?.distanceKm) || 0)));
+    if (r.world) return s?.status === 'finished' ? r.km : worldRouteKm(workout, s?.segIndex, s?.segElapsed);
     const seg = s?.segment;
     if (seg && Array.isArray(seg.routeKm)) {
       const [a, b] = seg.routeKm;
@@ -5343,7 +5344,11 @@ export function mount(el, { params = {}, query = {} } = {}) {
     const km = Math.round(rrKm(s) * 10000) / 10000;
     const running = s?.status === 'running';
     if (dbg) { document.documentElement.dataset.rrKm = km.toFixed(3); return; }
-    nativePost('realroute.progress', { km, kmh: running ? Number(s.currentSpeed) || 0 : 0, running });
+    // (mundo ruta: la velocidad prevista del tramo, que es a la que avanza su km; el iPhone la usa entre mensajes)
+    const kmh = !running ? 0 : workout.realroute.world
+      ? Number(workout.segments?.[s.segIndex]?.speed) || Number(s.currentSpeed) || 0
+      : Number(s.currentSpeed) || 0;
+    nativePost('realroute.progress', { km, kmh, running });
   }
 
   /** Fila «Rutas reales» del Escenario de la Preparación (catálogo del iPhone), o '' si no hay o la clase no admite. */

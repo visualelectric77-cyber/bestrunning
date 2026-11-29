@@ -265,6 +265,26 @@ export function worldWorkoutId(workout, routeId) {
   return `${WORLD_PREFIX}${routeId}-${parts[0]}~${parts.slice(1).join('~')}`;
 }
 
+/**
+ * Mundo ruta: km de la ruta que corresponde al punto de la CLASE en el que estás (tramo `segIndex`, `segElapsed`
+ * segundos dentro de él). Es la meta menos los km de clase que quedan por delante, así que el mapa acaba siempre en la
+ * meta, avanza al ritmo previsto de cada tramo y salta con la clase si pasas de tramo a mano (por distancia corrida se
+ * quedaba quieto al saltar: saltar no suma metros). Clase más larga que la ruta: 0 (en la salida) hasta que quepa.
+ */
+export function worldRouteKm(workout, segIndex, segElapsed) {
+  const r = workout?.realroute;
+  const segs = workout?.segments;
+  const total = Number(r?.km) || 0;
+  if (!r || !(total > 0) || !Array.isArray(segs) || !segs.length) return 0;
+  const kmOf = (s) => (Math.max(0, Number(s?.speed) || 0) * Math.max(0, Number(s?.sec) || 0)) / 3600;
+  const i = clamp(Math.floor(Number(segIndex) || 0), 0, segs.length - 1);
+  const sec = Number(segs[i]?.sec) || 0;
+  const f = sec > 0 ? clamp((Number(segElapsed) || 0) / sec, 0, 1) : 1;
+  let left = kmOf(segs[i]) * (1 - f);
+  for (let k = i + 1; k < segs.length; k++) left += kmOf(segs[k]);
+  return clamp(total - left, 0, total);
+}
+
 /** ¿Esta clase puede ir en una ruta? (no las de ruta, carrera, test ni ya en un mundo ruta) */
 export function worldEligible(w) {
   const tid = String(w?.templateId || String(w?.id || '').split('~')[0] || '');
