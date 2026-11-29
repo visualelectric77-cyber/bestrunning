@@ -142,7 +142,8 @@ const SCHEMA = {
   'realroute.open': {},
   'realroute.catalog': { routes: arr({ id: 'str', name: 'str', km: 'num', profile: arr('any') }) },
   'realroute.class': { id: 'str', name: 'str', km: 'num', profile: arr('any') },
-  'realroute.show': { on: 'bool', id: opt('str') },
+  // build 31 (cap 'realroute.legal'): legalBottom = dónde va el aviso legal de Mapas (pt desde abajo, encima de los mandos)
+  'realroute.show': { on: 'bool', id: opt('str'), legalBottom: opt('num') },
   'realroute.progress': { km: 'num', kmh: 'num', running: 'bool' },
 };
 SCHEMA['native.status'] = SCHEMA['native.hello'];

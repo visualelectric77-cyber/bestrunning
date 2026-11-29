@@ -464,6 +464,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
   // iPhone por qué km de la ruta vas. Sin ese iPhone (o en Safari) la clase va con su mundo 3D de siempre.
   let rrShown = false;
   let rrLastAt = 0;
+  let rrLegalSent = -1;       // último legalBottom mandado al iPhone (pt desde abajo)
   const treadmill = state.treadmill || {};
   const weightKg = Number(state.profile?.weightKg) || 78;
   const mqLand = typeof matchMedia === 'function' ? matchMedia('(orientation: landscape)') : null;
@@ -5331,16 +5332,24 @@ export function mount(el, { params = {}, query = {} } = {}) {
   function rrTick(s) {
     if (!rrMapOn() || disposed) return;
     const dbg = rrDebugBg();
+    const legal = rrLegalCap();
     if (!rrShown) {
       rrShown = true;
       document.documentElement.classList.add('is-rr');
+      if (legal) document.documentElement.classList.add('is-rr-legal');
       if (dbg) document.documentElement.classList.add('is-rr-debug');
-      else nativePost('realroute.show', { on: true, id: workout.realroute.id });
+      else nativePost('realroute.show', { on: true, id: workout.realroute.id, ...(legal ? { legalBottom: rrLegalBottom() } : {}) });
       diagMark('ruta.mapa', { id: workout.realroute.id, km: workout.realroute.km });
     }
     const now = Date.now();
     if (now - rrLastAt < 230) return;
     rrLastAt = now;
+    // El aviso legal de Mapas (lo pinta el iPhone) va justo encima de la fila de mandos: si esta se mueve (giro,
+    // cambio de tamaño), se le vuelve a decir dónde
+    if (legal && !dbg) {
+      const lb = rrLegalBottom();
+      if (Math.abs(lb - rrLegalSent) > 2) nativePost('realroute.show', { on: true, id: workout.realroute.id, legalBottom: lb });
+    }
     const km = Math.round(rrKm(s) * 10000) / 10000;
     const running = s?.status === 'running';
     if (dbg) { document.documentElement.dataset.rrKm = km.toFixed(3); return; }
@@ -5383,11 +5392,40 @@ export function mount(el, { params = {}, query = {} } = {}) {
     navigate(`#/play/${encodeURIComponent(rawId)}?${q.toString()}`, { replace: true });
   }
 
+  /** ¿El iPhone pone el aviso legal de Mapas donde le diga la página? (build 31: cap 'realroute.legal') */
+  function rrLegalCap() {
+    try {
+      const caps = isNative() ? nativeStatus()?.caps : null;
+      return Array.isArray(caps) && caps.includes('realroute.legal');
+    } catch { return false; }
+  }
+
+  /**
+   * Dónde va el aviso legal de Mapas: su borde de abajo, en pt desde el borde inferior de la pantalla, 6 pt por encima
+   * de la fila de mandos (candado, ⏮, ▶…). La fila ocupa su sitio aunque esté oculta, así que el aviso nunca la pisa.
+   */
+  function rrLegalBottom() {
+    const H = globalThis.innerHeight || 0;
+    const W = globalThis.innerWidth || 0;
+    const row = root?.querySelector('.hud-ctl');
+    const rect = row ? row.getBoundingClientRect() : null;
+    const top = rect ? rect.top : 0;
+    // (en horizontal los mandos van arriba a la derecha y la esquina de abajo a la izquierda, bajo la velocidad, está
+    // libre: el aviso va ahí, por encima de la barra de inicio)
+    // (tope 440: más arriba, MapKit centra el mapa en el hueco y la cámara se aleja. Solo se llega con el «¿Cómo
+    // vas?» a la vista, que sube la fila mientras corres, y entonces la fila está oculta)
+    const lb = rect && W > 0 && rect.left > W * 0.4 ? 30
+      : top > 0 && H > 0 ? Math.min(440, Math.round(H - top + 6)) : Math.round(H * 0.4);
+    rrLegalSent = lb;
+    return lb;
+  }
+
   /** Quita el mapa (fin de clase o salida). */
   function rrHide() {
     if (!rrShown) return;
     rrShown = false;
-    document.documentElement.classList.remove('is-rr', 'is-rr-debug');
+    document.documentElement.classList.remove('is-rr', 'is-rr-debug', 'is-rr-legal');
+    rrLegalSent = -1;
     if (!rrDebugBg()) nativePost('realroute.show', { on: false });
   }
 }
