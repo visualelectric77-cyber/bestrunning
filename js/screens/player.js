@@ -42,6 +42,7 @@ import { createRaceGuide } from '../training/race-guide.js';
 import { createSpeedTracker, createSpeedSim } from '../training/watch-speed.js';
 import { amrapResultText, amrapCompare } from '../training/amrap.js';
 import { boxHudModel, mountBoxHud } from '../player/hud-box.js';
+import { loadRoute, loadCatalog, applyRouteWorld, worldEligible } from '../training/route-class.js';
 
 /** Hápticas que marca el reloj de la clase (cuenta atrás, cambio de tramo, final): en la app nativa las da el
  *  Apple Watch en la muñeca, así que el iPhone no vibra; en Safari se mantienen. */
@@ -414,6 +415,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
     const m = /[?&]debug=music(?:&|$)/.test(q) && /[?&]escena=([a-z]+)/.exec(q);
     if (m) sessionTheme = m[1];
   }
+  // ?mundo=<id>: el mundo elegido en Preparación al volver de una ruta (rrReopen)
+  if (!sessionTheme && (SCENE_IDS.includes(String(query?.mundo || '')) || query?.mundo === AUTO_THEME)) sessionTheme = String(query.mundo);
   let sceneThemeId = null;    // escenario con el que se creó (o al que se cambió) la escena
   let scene = null;           // controlador de createScene3D (null = fondo 2D)
   let head = null;            // seguimiento de cabeza (js/player/headtrack.js), solo con Ajustes › «Sigue tu cabeza»
@@ -456,6 +459,11 @@ export function mount(el, { params = {}, query = {} } = {}) {
   let ytLive = false;         // la clase va con el vídeo (desde Empezar hasta que el vídeo falle)
   let ytSession = false;      // la clase empezó con el vídeo: sesión de audio 'playback' (también en «Mi música»)
   let yt = null;              // controlador de createYouTubeBackground
+  // «Ruta real» (js/training/route-class.js): con la app del iPhone que lo entiende (cap 'realroute.class'), el mapa
+  // satélite 3D va DETRÁS de la página, que se pone transparente; aquí no se crea el mundo 3D y rrTick le dice al
+  // iPhone por qué km de la ruta vas. Sin ese iPhone (o en Safari) la clase va con su mundo 3D de siempre.
+  let rrShown = false;
+  let rrLastAt = 0;
   const treadmill = state.treadmill || {};
   const weightKg = Number(state.profile?.weightKg) || 78;
   const mqLand = typeof matchMedia === 'function' ? matchMedia('(orientation: landscape)') : null;
@@ -490,6 +498,17 @@ export function mount(el, { params = {}, query = {} } = {}) {
       renderError('No encontramos esta clase', 'Puede que el enlace esté incompleto. Elige otra en la biblioteca.');
       return cleanup;
     }
+    // Mundo ruta (js/training/route-class.js): la clase por una ruta del iPhone, elegida en Preparación (?ruta=<id>,
+    // ?ruta=0 para quitarla) o puesta para este día en el plan (plan.routeDays). Solo con el iPhone que pinta el mapa.
+    try {
+      const qr = String(query?.ruta || '');
+      const rid = qr === '0' ? '' : qr || (planDate ? String(state.plan?.routeDays?.[planDate] || '') : '');
+      if (rid && rrCapable() && worldEligible(workout)) {
+        const route = loadRoute(rid);
+        const w2 = route ? applyRouteWorld(workout, route, { treadmill: state.treadmill }) : null;
+        if (w2) workout = w2;
+      }
+    } catch { /* la clase de siempre */ }
   }
 
   /* ── A tu pulso (js/training/hr-control.js): con el modelo de tus clases con pulso (cuánto te sube cada km/h, cuánto
@@ -808,6 +827,18 @@ export function mount(el, { params = {}, query = {} } = {}) {
         // La hoja de Salud si aún sale; si ya se dijo que no, el iPhone abre Ajustes (lo decide la app nativa)
         haptic('medium');
         if (!nativePost('health.authorize', {})) toast('No se ha podido abrir el permiso de Salud', { kind: 'error' });
+      } else if (act === 'route') {
+        // Mundo ruta: la Preparación se vuelve a montar con la clase por esa ruta (mismo tramo a tramo, con su desnivel)
+        const id = b.dataset.route;
+        if (!id || b.getAttribute('aria-checked') === 'true') return;
+        haptic('selection');
+        rrReopen({ ruta: id });
+      } else if (act === 'scene' && workout.realroute?.world) {
+        // de una ruta a un mundo 3D: la clase de siempre, ya con ese mundo elegido
+        const id = b.dataset.scene;
+        if (!id) return;
+        haptic('selection');
+        rrReopen({ ruta: '0', mundo: id });
       } else if (act === 'scene') {
         const id = b.dataset.scene;
         if (!id || b.getAttribute('aria-checked') === 'true') return;
@@ -898,8 +929,10 @@ export function mount(el, { params = {}, query = {} } = {}) {
    * Lo elegido aquí vale solo para esta clase; el predeterminado está en Perfil › Pantalla de entreno.
    */
   function readySceneHtml() {
-    if (visuals.quality === 'off') return '<div data-slot="scene" hidden></div>';
-    const pick = themePick();
+    // (clase de «Ruta real» con el mapa del iPhone: no hay mundo que elegir; en un mundo ruta sí, para cambiarlo)
+    const rw = workout.realroute?.world ? workout.realroute : null;
+    if ((visuals.quality === 'off' && !rw) || (rrMapOn() && !rw)) return '<div data-slot="scene" hidden></div>';
+    const pick = rw ? { id: '', auto: false, reason: '' } : themePick();
     const auto0 = resolveTheme(AUTO_THEME, workout);
     // (modo retransmisión: en «Auto» la clase irá en el Estadio de noche; la miniatura lo dice)
     // (mundo box: la clase con AMRAP irá en el box)
@@ -912,17 +945,20 @@ export function mount(el, { params = {}, query = {} } = {}) {
       </button>`;
     const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
     const other = auto.id !== pick.id ? ` Con Automático, hoy tocaría ${esc(name(auto.id))}.` : '';
-    const note = pick.auto
-      ? `<b>${esc(name(pick.id))}</b> · ${esc(cap(pick.reason))}`
-      : sessionTheme
-        ? `<b>${esc(name(pick.id))}</b> solo en esta clase.${other}`
-        : `<b>${esc(name(pick.id))}</b> · el de tu perfil.${other}`;
+    const note = rw
+      ? `<b>${esc(rw.name)}</b> · el mapa avanza con lo que corres y acabas en su final.${treadmill.hasIncline ? ' Donde la calle sube, la coach te dice la inclinación.' : ' Activa «Mi cinta tiene inclinación» en Perfil para correr también sus cuestas.'}`
+      : pick.auto
+        ? `<b>${esc(name(pick.id))}</b> · ${esc(cap(pick.reason))}`
+        : sessionTheme
+          ? `<b>${esc(name(pick.id))}</b> solo en esta clase.${other}`
+          : `<b>${esc(name(pick.id))}</b> · el de tu perfil.${other}`;
     return `<section class="pl-ready__group pl-scn" data-slot="scene" style="--i:3">
         <h2 class="list-header">Escenario</h2>
         <div class="pl-scn__row" role="radiogroup" aria-label="Escenario de esta clase">
           ${opt(AUTO_THEME, 'Auto', `${thumb(auto.id)}<span class="pl-scn__auto" aria-hidden="true">Auto</span>`, pick.auto)}
           ${SCENE_IDS.map((id) => opt(id, name(id), thumb(id), !pick.auto && pick.id === id)).join('')}
         </div>
+        ${rrRoutesHtml(rw)}
         <p class="pl-scn__note" aria-live="polite">${note}</p>
       </section>`;
   }
@@ -1152,7 +1188,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     const zc = zoneColor(first?.zone);
     const musicLbl = !appMusic ? 'Modo Mi música' : musicOn ? 'Apagar música' : 'Encender música';
     el.innerHTML = `
-      <div class="pl pl--live${ytLive ? ' pl--yt' : ''}${appMusic ? '' : ' is-own-music'}${appMusic && !musicOn ? ' is-music-off' : ''}${tvOn ? ' is-tv' : ''}${(bcast || boxHudOn()) && !ytLive ? ' is-bcast' : ''}${boxHudOn() ? ' is-box' : ''}" data-status="ready" data-zone="${esc(first?.zone || 'jog')}" style="--zc:${zc};--nc:${zc}">
+      <div class="pl pl--live${ytLive ? ' pl--yt' : ''}${appMusic ? '' : ' is-own-music'}${appMusic && !musicOn ? ' is-music-off' : ''}${tvOn ? ' is-tv' : ''}${(bcast || boxHudOn()) && !ytLive ? ' is-bcast' : ''}${boxHudOn() ? ' is-box' : ''}${rrMapOn() ? ' is-rr' : ''}" data-status="ready" data-zone="${esc(first?.zone || 'jog')}" style="--zc:${zc};--nc:${zc}">
         <div class="pl-bg pl-bg--live" aria-hidden="true">
           <i class="pl-bg__tint is-on" data-ref="tint0" style="--tc:${zc}"></i>
           <i class="pl-bg__tint" data-ref="tint1" style="--tc:${zc}"></i>
@@ -1748,8 +1784,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
    * Desde la preparación se crea oculta (lienzo en un hueco invisible); al empezar, el lienzo se pasa al HUD.
    */
   function initScene() {
-    // Laboratorio YouTube: con el vídeo de fondo no se crea el mundo 3D (ahorra GPU y batería)
-    if (ytBg === 'youtube') return;
+    // Laboratorio YouTube: con el vídeo de fondo no se crea el mundo 3D (ahorra GPU y batería); «Ruta real», igual
+    if (ytBg === 'youtube' || rrMapOn()) return;
     if (scene) { attachScene(); return; }
     if (sceneP || sceneDead || disposed || visuals.quality === 'off') return;
     const host0 = liveMounted() ? refs.world : root?.querySelector('[data-pre-world]');
@@ -3498,6 +3534,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   function update(s) {
     if (!root) return;
+    // «Ruta real»: el mapa sale con el HUD (también al retomar en pausa) y sigue el km en cada tic
+    try { rrTick(s); } catch (err) { reportOnce(err); }
     if (cache.status !== s.status) {
       cache.status = s.status;
       root.dataset.status = s.status;
@@ -5017,6 +5055,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (finishedHandled) return;
     finishedHandled = true;
     diagMark('clase.fin', { activa_s: s?.activeSec || 0, total_s: s?.totalElapsed || 0 });
+    try { rrHide(); } catch { /* sin mapa */ }
     diagWatch('fin de clase');
     closeSound();
     clearInterval(snapTimer);
@@ -5225,6 +5264,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     flushSound();
     disposed = true;
     destroyScene();
+    try { rrHide(); } catch { /* sin mapa */ }
     mo('destroy');
     motion = null;
     for (const id of timers) clearTimeout(id);
@@ -5246,5 +5286,103 @@ export function mount(el, { params = {}, query = {} } = {}) {
     }
     releaseWakeLock();
     clearNowPlaying();
+  }
+
+  /* ── «Ruta real» (js/training/route-class.js): el mapa satélite del iPhone detrás de la página ── */
+
+  /** ?debug=route (solo para probar en el navegador): fondo de prueba en vez del mapa, sin mensajes al iPhone. */
+  function rrDebugBg() {
+    return /[?&]debug=route(?:&|$)/.test(globalThis.location?.search || '');
+  }
+
+  /** ¿La app del iPhone pinta el mapa de «Ruta real»? (anuncia 'realroute.class'; ?debug=route para probar) */
+  function rrCapable() {
+    if (rrDebugBg()) return true;
+    try {
+      const caps = isNative() ? nativeStatus()?.caps : null;
+      return Array.isArray(caps) && caps.includes('realroute.class');
+    } catch { return false; }
+  }
+
+  /** ¿Esta clase va con el mapa de «Ruta real» detrás? */
+  function rrMapOn() {
+    return !!workout?.realroute && rrCapable();
+  }
+
+  /**
+   * Km de la ruta por los que vas. Clase de ruta: 0 en el calentamiento, la ruta entera al acabarla, continuo dentro de
+   * cada tramo. Mundo ruta (clase normal): el punto de salida + lo que llevas corrido, con tope en la meta.
+   */
+  function rrKm(s) {
+    const r = workout.realroute;
+    if (r.world) return Math.max(0, Math.min(r.km, (Number(r.offset) || 0) + (Number(s?.distanceKm) || 0)));
+    const seg = s?.segment;
+    if (seg && Array.isArray(seg.routeKm)) {
+      const [a, b] = seg.routeKm;
+      const planKm = ((Number(seg.planSpeed) || Number(seg.speed) || 0) * (Number(seg.sec) || 0)) / 3600;
+      const f = planKm > 0 ? Math.min(1, Math.max(0, (Number(s.segKm) || 0) / planKm)) : 0;
+      return a + (b - a) * f;
+    }
+    return (Number(s?.totalElapsed) || 0) >= r.end - 1e-6 ? r.km : 0;
+  }
+
+  /** Cada tic (4 por segundo): enseña el mapa la primera vez y le dice al iPhone el km y la velocidad. */
+  function rrTick(s) {
+    if (!rrMapOn() || disposed) return;
+    const dbg = rrDebugBg();
+    if (!rrShown) {
+      rrShown = true;
+      document.documentElement.classList.add('is-rr');
+      if (dbg) document.documentElement.classList.add('is-rr-debug');
+      else nativePost('realroute.show', { on: true, id: workout.realroute.id });
+      diagMark('ruta.mapa', { id: workout.realroute.id, km: workout.realroute.km });
+    }
+    const now = Date.now();
+    if (now - rrLastAt < 230) return;
+    rrLastAt = now;
+    const km = Math.round(rrKm(s) * 10000) / 10000;
+    const running = s?.status === 'running';
+    if (dbg) { document.documentElement.dataset.rrKm = km.toFixed(3); return; }
+    nativePost('realroute.progress', { km, kmh: running ? Number(s.currentSpeed) || 0 : 0, running });
+  }
+
+  /** Fila «Rutas reales» del Escenario de la Preparación (catálogo del iPhone), o '' si no hay o la clase no admite. */
+  function rrRoutesHtml(rw) {
+    if (!rrCapable()) return '';
+    if (!rw && !worldEligible(workout)) return '';
+    const routes = loadCatalog();
+    if (!routes.length) return '';
+    const spark = (r) => {
+      const p = r.profile;
+      if (!p || p.length < 2) return '';
+      const es = p.map((x) => x[1]);
+      const lo = Math.min(...es), hi = Math.max(...es), span = Math.max(8, hi - lo);
+      const pts = p.map(([k, e]) => `${((k / r.km) * 100).toFixed(1)},${(38 - ((e - lo) / span) * 30).toFixed(1)}`).join(' ');
+      return `<svg class="pl-scn__spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="0,40 ${pts} 100,40" /></svg>`;
+    };
+    const kmTxt = (k) => (Math.round(k * 10) / 10).toFixed(1).replace('.', ',').replace(',0', '');
+    return `<h3 class="pl-scn__sub">Rutas reales</h3>
+      <div class="pl-scn__row pl-scn__row--routes" role="radiogroup" aria-label="Correr por una ruta real">
+        ${routes.map((r) => `<button type="button" class="pl-scn__opt pl-scn__opt--route" role="radio" aria-checked="${rw?.id === r.id}" data-act="route" data-route="${esc(r.id)}">
+          <span class="pl-scn__thumb pl-scn__thumb--route">${spark(r)}<span class="pl-scn__km">${kmTxt(r.km)} km</span></span>
+          <span class="pl-scn__name">${esc(r.name)}</span>
+        </button>`).join('')}
+      </div>`;
+  }
+
+  /** Vuelve a montar la Preparación con otra ruta (o sin ruta y con otro mundo), sin perder el día del plan. */
+  function rrReopen(set) {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(query || {})) if (!['ruta', 'mundo', 'autostart'].includes(k) && v != null) q.set(k, String(v));
+    for (const [k, v] of Object.entries(set)) q.set(k, v);
+    navigate(`#/play/${encodeURIComponent(rawId)}?${q.toString()}`, { replace: true });
+  }
+
+  /** Quita el mapa (fin de clase o salida). */
+  function rrHide() {
+    if (!rrShown) return;
+    rrShown = false;
+    document.documentElement.classList.remove('is-rr', 'is-rr-debug');
+    if (!rrDebugBg()) nativePost('realroute.show', { on: false });
   }
 }

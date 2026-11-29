@@ -435,6 +435,16 @@ export function createNativeBridge(opts = {}) {
       case 'cmd':
         onCmd(env, data);
         return 'cmd';
+      case 'realroute.catalog':
+        // Rutas que ofrece el iPhone (mundos ruta en Preparación y en el plan): se guardan tal cual llegan
+        import('../training/route-class.js')
+          .then((m) => { m.saveCatalog(data.routes); dispatch('br:realroute-catalog', {}); })
+          .catch(() => {});
+        return 'realroute';
+      case 'realroute.class':
+        // «Ruta real»: el iPhone manda la ruta elegida; se guarda y se abre su clase (js/training/route-class.js)
+        onRealRouteClass(data);
+        return 'realroute';
       case 'workout.summary':
         onSummary(env, data);
         return 'summary';
@@ -539,6 +549,20 @@ export function createNativeBridge(opts = {}) {
     const no = gate('begin');
     if (no) return { ok: false, reason: no };
     return startWithoutPlayer();
+  }
+
+  /** «Ruta real»: guarda la ruta y abre la Preparación de su clase (nunca encima de una clase en marcha). */
+  function onRealRouteClass(data) {
+    if (!navigate) return;
+    const playing = adapter && /^#\/play\//.test(String(globalThis.location?.hash || ''));
+    if (playing) return;
+    import('../training/route-class.js').then((m) => {
+      const route = m.saveRoute(data);
+      if (!route) return;
+      const st = store?.getState?.() || {};
+      const w = m.buildRouteWorkout(route, { levels: st.levels, treadmill: st.treadmill, weightKg: Number(st.profile?.weightKg) || 78 });
+      if (w) navigate(`#/play/${encodeURIComponent(w.id)}`);
+    }).catch(() => {});
   }
 
   /** «Empezar» desde el reloj sin el reproductor: la clase a medias (si es reciente) o la de hoy, con autoarranque. */

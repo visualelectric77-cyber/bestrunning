@@ -27,6 +27,7 @@ import {
 } from '../core/utils.js';
 import { focusView } from '../training/focus.js';
 import { durationChoices, setDayMinutes } from '../training/duration-choices.js';
+import { loadCatalog, worldEligible } from '../training/route-class.js';
 
 const MORE_SVG =
   '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>';
@@ -417,7 +418,7 @@ function dayRow(day, today, i, createdKey, state) {
     day.event && !day.isOverride ? `<span class="br-chip br-chip--event">${esc(day.event.name || 'Especial')}</span>` : ''}${
     day.surprise && !day.event && !day.isOverride ? '<span class="br-chip br-chip--surprise">Sorpresa</span>' : ''}${
     day.focus && !day.event ? '<span class="br-chip br-chip--focus">Tu enfoque</span>' : ''}${
-    day.isOverride ? `<span class="pn-badge">${day.auto ? 'Ajustado' : 'Editado'}</span>` : ''}`;
+    day.isOverride ? `<span class="pn-badge">${day.auto ? 'Ajustado' : 'Editado'}</span>` : ''}${routeChip(day)}`;
   const label = `${capitalize(fmt.weekdayName(wd))} ${dnum}: ${w.title}, ${catName(w.category)}, ${mins(w)} minutos.${
     status === 'done' ? ' Hecho.' : status === 'missed' ? ' No realizada.' : ''
   }${locked ? '' : ' Mantén pulsado para moverlo.'}`;
@@ -991,6 +992,41 @@ async function chooseMoveTarget(day, onSwap) {
   if (v) onSwap(day.date, v);
 }
 
+/* ───────────── Mundo ruta de un día (js/training/route-class.js) ─────────────
+   Las rutas reales que ofrece el iPhone (finales de maratón…) se pueden poner en un día: esa clase se corre por la
+   ruta, con su mapa y su desnivel. Se guarda en plan.routeDays[fecha] = id; el reproductor lo lee con ?date=. */
+const routeOfDay = (state, date) => {
+  const id = state?.plan?.routeDays?.[date];
+  return id ? loadCatalog().find((r) => r.id === id) || null : null;
+};
+
+function routeChip(day) {
+  const r = day.status === 'done' ? null : routeOfDay(getState(), day.date);
+  return r ? `<span class="br-chip br-chip--route" title="${esc(r.name)}">${icon('route', 11)} ${esc(r.name.split(' · ')[0])}</span>` : '';
+}
+
+async function chooseDayRoute(date) {
+  const routes = loadCatalog();
+  const cur = getState().plan?.routeDays?.[date] || '';
+  const opts = routes.map((r) => ({ label: `${r.name} · ${fmt.dec1(r.km)} km`, value: r.id, icon: cur === r.id ? 'check' : 'route' }));
+  if (cur) opts.push({ label: 'Sin ruta (mundo de siempre)', value: '__none', icon: 'close' });
+  const v = await actionSheet({ title: 'Correr este día por una ruta', options: opts });
+  if (!v) return;
+  setState((d) => {
+    if (!d.plan || typeof d.plan !== 'object') d.plan = { startDate: null, overrides: {} };
+    const rd = d.plan.routeDays && typeof d.plan.routeDays === 'object' ? d.plan.routeDays : {};
+    if (v === '__none') delete rd[date];
+    else rd[date] = v;
+    // fuera las de días pasados (no crecen sin fin)
+    const today = todayKey();
+    for (const k of Object.keys(rd)) if (k < today) delete rd[k];
+    d.plan.routeDays = rd;
+  });
+  haptic('light');
+  const r = routes.find((x) => x.id === v);
+  toast(v === '__none' ? `${capitalize(dayName(date))}: sin ruta` : `${capitalize(dayName(date))}: por ${r?.name || 'la ruta'}`, { icon: 'route' });
+}
+
 async function openDayMenu(date, onSwap) {
   const state = getState();
   const day = safePlanDay(state, date);
@@ -1007,6 +1043,10 @@ async function openDayMenu(date, onSwap) {
     if (w && day.kind !== 'rest') opts.push({ label: 'Ver clase', value: 'view', icon: 'eye' });
     opts.push({ label: day.kind === 'rest' ? 'Entrenar este día' : 'Cambiar clase', value: 'change', icon: 'shuffle' });
     if (w && day.kind !== 'rest' && !w.isTest) opts.push({ label: 'Duración…', value: 'duration', icon: 'timer' });
+    if (w && day.kind !== 'rest' && worldEligible(w) && loadCatalog().length) {
+      const r = routeOfDay(state, date);
+      opts.push({ label: r ? `Ruta: ${r.name}…` : 'Correr por una ruta real…', value: 'route', icon: 'route' });
+    }
     opts.push({ label: 'Mover a…', value: 'move', icon: 'drag' });
     if (day.kind === 'rest') {
       if (day.isOverride) opts.push({ label: 'Quitar descanso', value: 'unrest', icon: 'bolt' });
@@ -1029,6 +1069,9 @@ async function openDayMenu(date, onSwap) {
       break;
     case 'duration':
       chooseDuration(day);
+      break;
+    case 'route':
+      chooseDayRoute(date);
       break;
     case 'move':
       chooseMoveTarget(day, onSwap);

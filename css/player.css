@@ -278,6 +278,28 @@
   text-transform: uppercase;
   color: #fff;
 }
+/* Rutas reales (mundo ruta, catálogo del iPhone): perfil de altura en miniatura y los km */
+.pl-scn__sub {
+  margin: var(--s-4) 0 var(--s-2);
+  padding: 0 var(--s-4);
+  font: 600 var(--fs-footnote)/var(--lh-footnote) var(--font);
+  color: var(--text-2);
+}
+.pl-scn__row--routes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pl-scn__thumb--route {
+  aspect-ratio: 4 / 3;
+  background: linear-gradient(165deg, #2c3a2a 0%, #3b4632 45%, #4a4a3c 100%);
+}
+.pl-scn__spark { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 62%; }
+.pl-scn__spark polyline { fill: rgba(255, 255, 255, 0.16); stroke: rgba(255, 255, 255, 0.85); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.pl-scn__km {
+  position: absolute;
+  left: 8px;
+  top: 7px;
+  font: 700 12px/1 var(--font);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
 .pl-scn__note {
   margin: var(--s-3) 0 0;
   padding: 0 var(--s-4);
@@ -2261,3 +2283,20 @@ body:has(.pl--live) #toast-root .toast--action { display: none; }
   .pl.is-bcast .hud-bugs { transform: translateY(150px); }
   .bc-prof { left: auto; width: 46%; }
 }
+
+/* ═════════════════ «Ruta real» (.is-rr, js/training/route-class.js) ═════════════════
+   El mapa satélite 3D lo pinta la app del iPhone DETRÁS de la página: todo lo que haya entre el HUD y el mapa va
+   transparente (html, body, la vista y el fondo del reproductor). Arriba, una sombra suave para que se lean la barra y
+   las cifras sobre el cielo y los tejados. */
+html.is-rr,
+html.is-rr body,
+html.is-rr #app,
+html.is-rr #view,
+html.is-rr .screen.pl-screen,
+html.is-rr .pl--live.is-rr { background: transparent !important; }
+.pl--live.is-rr .pl-bg { background: linear-gradient(to bottom, rgba(0, 0, 0, 0.5) 0%, rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, 0) 58%, rgba(0, 0, 0, 0.42) 100%); }
+.pl--live.is-rr .pl-world,
+.pl--live.is-rr .pl-bg__tint,
+.pl--live.is-rr .pl-bg__floor { display: none; }
+/* ?debug=route (solo para probar en el navegador): un fondo de prueba donde iría el mapa */
+html.is-rr.is-rr-debug { background: linear-gradient(160deg, #6f8a5a 0%, #8c9a7a 30%, #b9ad94 55%, #7d8f9b 80%, #5d6f7c 100%) !important; }

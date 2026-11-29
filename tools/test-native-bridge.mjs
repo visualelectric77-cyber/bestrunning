@@ -137,6 +137,13 @@ const SCHEMA = {
   'head.start': { hz: opt('int') },
   'head.stop': {},
   head: { x: opt('num'), y: opt('num'), z: opt('num'), yaw: opt('num'), pitch: opt('num'), err: opt('str') },
+  // build 27 (cap 'realroute'): la página abre «Ruta real»; build 30 (cap 'realroute.class'): la ruta elegida llega
+  // como clase y, mientras se corre, la página le dice al iPhone el km para mover el mapa satélite (js/training/route-class.js)
+  'realroute.open': {},
+  'realroute.catalog': { routes: arr({ id: 'str', name: 'str', km: 'num', profile: arr('any') }) },
+  'realroute.class': { id: 'str', name: 'str', km: 'num', profile: arr('any') },
+  'realroute.show': { on: 'bool', id: opt('str') },
+  'realroute.progress': { km: 'num', kmh: 'num', running: 'bool' },
 };
 SCHEMA['native.status'] = SCHEMA['native.hello'];
 const PAGE_TYPES = ['hello', 'today', 'class.ready', 'class.prepare', 'class.start', 'state', 'event', 'class.end', 'class.discard', 'ack',

@@ -3,6 +3,7 @@
 // 'plantilla~minutos~semilla(base36)~carga×100' para poder reconstruirlo desde la URL.
 import { shapeForHr } from './hr-shape.js';
 import { isRaceTemplate, buildRaceWorkout, RACE_PREFIX } from './race.js';
+import { isRouteTemplate, buildRouteWorkout, loadRoute, ROUTE_PREFIX, parseWorldTemplate, applyRouteWorld } from './route-class.js';
 import { round1, roundTo, clamp, hashStr, makeRng, fmt } from '../core/utils.js';
 import { ZONES, LEVEL_KEYS, DEFAULT_LEVELS, enforceLevelOrder, kcalPerMinute, clampSpeed, vamFromLevels } from './levels.js';
 import { getTemplate } from './templates.js';
@@ -251,6 +252,21 @@ export function workoutFromId(id, state, { gen = GEN } = {}) {
     return buildRaceWorkout(p.templateId.slice(RACE_PREFIX.length), {
       speed: p.seed / 10, levels: state?.levels, weightKg: Number(state?.profile?.weightKg) || 78,
     });
+  }
+  // «Ruta real» (js/training/route-class.js): la ruta la guardó la página al recibirla del iPhone; semilla = décimas de km/h
+  if (p && isRouteTemplate(p.templateId)) {
+    const route = loadRoute(p.templateId.slice(ROUTE_PREFIX.length));
+    return route ? buildRouteWorkout(route, {
+      speed: p.seed / 10, levels: state?.levels, treadmill: state?.treadmill, weightKg: Number(state?.profile?.weightKg) || 78,
+    }) : null;
+  }
+  // Clase normal por una ruta (mundo ruta, js/training/route-class.js): la misma clase con el desnivel de la ruta
+  const rw = p ? parseWorldTemplate(p.templateId) : null;
+  if (rw) {
+    const base = workoutFromId(`${rw.templateId}~${p.minutes}~${p.seed.toString(36)}~${Math.round(p.loadFactor * 100)}`, state, { gen });
+    const route = base ? loadRoute(rw.routeId) : null;
+    // (si la ruta ya no está en el catálogo, la clase de siempre: el historial y la clase a medias no se rompen)
+    return base && route ? applyRouteWorld(base, route, { treadmill: state?.treadmill }) || base : base;
   }
   if (!p || !getTemplate(p.templateId)) return null;
   return buildWorkout(p.templateId, {
