@@ -78,7 +78,7 @@ const STATE = /* glsl */ `
 // acercarse a la línea del final y bajo tus pies; en las paredes, la luz del filo cae y se apaga hacia el suelo.
 // uRefl = 1: la misma malla del revés, como reflejo en el suelo pulido (se apaga con la profundidad).
 const BODY_FRAG = /* glsl */ `
-uniform float uCur, uIn, uFront, uFogD, uCutZ, uRefl, uYouZ, uRise, uFlow, uFlowAll, uBeat, uTick, uWinZ, uTongue;
+uniform float uCur, uIn, uFront, uFogD, uCutZ, uRefl, uYouZ, uYouY, uRise, uFlow, uFlowAll, uBeat, uTick, uWinZ, uTongue;
 uniform vec3 uFogCol, uGroundCol;
 varying vec3 vCol;
 varying float vSeg;
@@ -91,6 +91,9 @@ void main() {
   // lo que ya has corrido se funde con el suelo justo detrás de ti: al cambiar de tramo no te queda el bloque anterior debajo
   float behind = vZ - uCutZ;
   if (behind > ${CUT_END.toFixed(1)}) discard;
+  // bajada: lo ya corrido nunca queda por encima de tus pies. Al pasar de un escalón alto a uno bajo, el de atrás era
+  // un muro entre la cámara y tú y tapaba la rampa y el escalón nuevo: ahora se rebaja a tu altura según bajas
+  if (behind > 0.0 && abs(vY) - uYouY > 0.03 + 0.5 * behind * (1.0 - smoothstep(0.0, 0.5, behind))) discard;
   // ventana 3D: por delante del cristal solo sale tu carril (una lengua del escalón, más estrecha que el marco para que
   // se vea que lo pisa); el resto del escalón y su reflejo se quedan detrás. La lengua se deshace en puntos al acabar
   float tongue = 0.0;
@@ -351,7 +354,7 @@ export async function createTheme(ctx) {
     uniforms, vertexShader: extra.vert || VERT, fragmentShader: frag.replace('FOG_CHUNK', FOG), ...extra.opts,
   });
 
-  const bodyU = { uCur: { value: 0 }, uIn: { value: 1 }, uFront: { value: -1 }, uFogD: { value: FOG_D }, uFogCol: { value: FOG_COL }, uCutZ: { value: 1e6 }, uGroundCol: { value: C('#05090f') }, uRefl: { value: 0 }, uYouZ: { value: 0 }, uRise: { value: 1 }, uGate: { value: 0 }, uLast: { value: 0 }, uSquash: { value: 1 }, uZEnd: { value: 1 }, uIntroF: { value: 1e6 }, uFlow: { value: 0 }, uFlowAll: { value: 0 }, uBeat: { value: 0 }, uTick: { value: 0 }, uWinZ: rig.windowDepth, uTongue: { value: TONGUE } };
+  const bodyU = { uCur: { value: 0 }, uIn: { value: 1 }, uFront: { value: -1 }, uFogD: { value: FOG_D }, uFogCol: { value: FOG_COL }, uCutZ: { value: 1e6 }, uGroundCol: { value: C('#05090f') }, uRefl: { value: 0 }, uYouZ: { value: 0 }, uYouY: { value: 1e6 }, uRise: { value: 1 }, uGate: { value: 0 }, uLast: { value: 0 }, uSquash: { value: 1 }, uZEnd: { value: 1 }, uIntroF: { value: 1e6 }, uFlow: { value: 0 }, uFlowAll: { value: 0 }, uBeat: { value: 0 }, uTick: { value: 0 }, uWinZ: rig.windowDepth, uTongue: { value: TONGUE } };
   const bodyMat = shader(BODY_FRAG, bodyU, { opts: { side: THREE.DoubleSide } });
   const reflMat = shader(BODY_FRAG, { ...bodyU, uRefl: { value: 1 } }, { opts: { side: THREE.DoubleSide } });
   const spillMat = shader(SPILL_FRAG, bodyU, { opts: { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending } });
@@ -708,7 +711,7 @@ export async function createTheme(ctx) {
 
   // ── estado ──
   let camMix = 0, sideMix = 0, endMix = 0;
-  let camSpan = null;
+  let camSpan = null, dropMix = null;
   let beltPos = 0;
   let beat = 0;
   let hr = null;            // { bpm, min, max, st } desde el reproductor
@@ -758,6 +761,7 @@ export async function createTheme(ctx) {
       skyU.uTint.value.lerp(skyTint, Math.min(1, dt * 0.8));
       skyU.uTime.value = f.reducedMotion ? 0 : f.time % 3600;
       bodyU.uYouZ.value = d;
+      bodyU.uYouY.value = finale ? 1e6 : groundAt(d);   // (en el plano final la escalera entera vuelve a verse)
       // entrada (primeros 2,6 s): la escalera se levanta delante de ti; con movimiento reducido ya está en pie
       const intro = f.reducedMotion || !(f.intro < 1) ? 1 : clamp01(f.intro);
       bodyU.uIntroF.value = intro >= 1 ? 1e6 : d + 14 + 190 * Math.pow(intro, 1.6);
@@ -774,18 +778,23 @@ export async function createTheme(ctx) {
       camSpan = camSpan == null ? span : camSpan + (span - camSpan) * Math.min(1, dt * 1.5);
       endMix = clamp01(endMix + ((classLeft <= 30 ? 1 : 0) - endMix) * Math.min(1, dt * 0.8));
       const em = smooth(endMix);
+      const still = f.reducedMotion, still0 = still;
       const back = 8 + camSpan * 0.1 + 10 * em;
       const gYou = groundAt(d);
       // por encima de lo que pisas y del escalón que viene (siempre se ve por encima de él); lo de atrás ya no existe
       const nxs = segs[s.i + 1];
       const upNext = nxs ? Math.max(0, nxs.h0 - gYou) * (1 - smooth(clamp01((remU - 4) / 30))) : 0;
-      const camY = Math.max(gYou, groundAt(Math.max(0, d - CUT_START))) + 5.2 + camSpan * 0.14 + 6 * em + upNext * 1.2;
-      const still = f.reducedMotion;
+      // bajada a la vista: si el suelo cae por delante (final de un escalón alto y su rampa), la cámara se asoma: sube,
+      // se acerca y mira al escalón de abajo. Desde atrás y a media altura la rampa quedaba oculta tras su propio borde
+      const dropNow = Math.max(0, gYou - groundAt(Math.min(zEnd, d + 2.4)));
+      dropMix = dropMix == null ? dropNow : dropMix + (dropNow - dropMix) * Math.min(1, dt * 1.4);
+      const dk = still0 ? 0 : smooth(clamp01(dropMix / 1.2));
+      const camY = Math.max(gYou, groundAt(Math.max(0, d - CUT_START))) + 5.2 + camSpan * 0.14 + 6 * em + upNext * 1.2 + dropMix * 1.5 * (still0 ? 0 : 1);
       const wantPov = !still && !em && s.sec >= 180 && inBlock > 25 && leftT > 30;
       const wantSide = !still && inBlock <= 6 + (s.sec < 90 ? 14 : 0) && leftT > 20;
       camMix = clamp01(camMix + ((wantPov ? 1 : 0) - camMix) * Math.min(1, dt * 1.1));
       sideMix = clamp01(sideMix + ((wantSide ? 1 : 0) - sideMix) * Math.min(1, dt * 0.9));
-      const m = smooth(camMix), sm = smooth(sideMix);
+      const m = smooth(camMix), sm = smooth(sideMix) * (1 - dk);   // (asomada a una bajada: sin escorzo, de frente)
       const T = rig.target;
       // en el final la escalera se levanta como un perfil de la clase (×5) para que se lea de un vistazo
       const fp = finale ? (still ? 1 : clamp01(f.finale)) : 0;
@@ -817,7 +826,8 @@ export async function createTheme(ctx) {
         if (!wasFinale) rig.snap();
       } else {
         rig.settle.position = 0.5; rig.settle.lookAt = 0.5;
-        const ax = -4.5 * sm, ay = camY + 1.5 * sm, az = -d + back, tx = 1.2 * sm, ty = gYou - 1.5, tz = -d - 70 + 30 * sm;
+        const lowY = groundAt(Math.min(zEnd, d + 2.4));
+        const ax = -4.5 * sm, ay = camY + 1.5 * sm, az = -d + back - (back - 3.5) * 0.75 * dk, tx = 1.2 * sm, ty = gYou - 1.5 + (lowY - gYou) * dk, tz = -d - 70 + 30 * sm + (62 - 30 * sm) * dk;
         const px = 0, py = gYou + 0.85, pz = -d + 0.5, qx = 0, qy = gYou + 0.38, qz = -d - 12;
         const mix = (a, b) => a + (b - a) * m;
         T.position.set(mix(ax, px), mix(ay, py), mix(az, pz));
@@ -882,7 +892,8 @@ export async function createTheme(ctx) {
       // ── tu marcador y tu latido ──
       you.position.set(0, gYou + 0.05, -d);
       // el marcador se inclina con la rampa: plano, su punta se metía dentro de la cuesta
-      const slopeA = Math.atan2(groundAt(d + 0.35) - groundAt(Math.max(0, d - 0.35)), 0.7);
+      // (cuesta abajo se inclina poco: desde atrás se quedaba de canto y casi no se veía)
+      const slopeA = Math.max(-0.22, Math.atan2(groundAt(d + 0.35) - groundAt(Math.max(0, d - 0.35)), 0.7));
       you.rotation.x = -Math.PI / 2 + slopeA;
       ring.rotation.x = -Math.PI / 2 + slopeA;
       youMat.opacity = 0.95 * (1 - m) * (finale ? 0 : 1);
@@ -987,7 +998,7 @@ export async function createTheme(ctx) {
     event(type, data) {
       if (type === 'timeline') rebuildAt = 0;            // en el siguiente fotograma (las velocidades ya cambiaron)
       else if (type === 'adjust') rebuildAt = 0;
-      else if (type === 'seek' || type === 'start') { camSpan = null; rig.snap(); pulseT = -1; tick = 0; }
+      else if (type === 'seek' || type === 'start') { camSpan = null; dropMix = null; rig.snap(); pulseT = -1; tick = 0; }
       else if (type === 'countdown') tick = 1;             // 3-2-1: la línea del final late con cada número
       else if (type === 'gate' && segs.length) { pulseCol.copy(segs[clamp(Number(data?.index) || 0, 0, lastI)].col).lerp(WHITE, 0.25); pulseT = 0; }
       else if (type === 'km' || type === 'halfway') { pulseCol.copy(WHITE); pulseT = 0; }

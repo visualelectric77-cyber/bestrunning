@@ -2226,13 +2226,13 @@ body:has(.pl--live) #toast-root .toast--action { display: none; }
 .pl[data-status="running"] .bc .bc-adjbtn,
 .pl[data-status="paused"] .bc .bc-adjbtn { pointer-events: auto; }
 .pl.is-locked .bc .bc-adjbtn, .pl.is-cd .bc .bc-adjbtn { pointer-events: none; }
-/* siempre visibles, con el marcador grande (escalado) a la derecha no caben: en fila debajo del marcador, − y +, y los
-   rótulos de momento bajan un poco para no taparlos (el box los coloca a su manera, css/hud-box.css) */
-@media (orientation: portrait) {
-  .pl.is-bcast:not(.is-box) .bc-adj { left: auto; right: 0; top: calc(100% + 8px); flex-direction: row-reverse; }
-  .pl.is-bcast:not(.is-box) .hud-bugs { transform: translateY(384px); }
-  .pl.is-bcast.is-ctl:not(.is-box) .hud-bugs { transform: translateY(352px); }
-}
+/* siempre visibles y SIEMPRE en el mismo sitio, como en el box: columna en el borde derecho de la pantalla, a la altura
+   del pulgar (+ arriba, − abajo). Van dentro del marcador, que está escalado arriba a la izquierda: las cuentas deshacen
+   su posición y su escala (12 px de margen, 1,28 corriendo y sin escala con los mandos) para que queden fijos y de 48 px. */
+.pl.is-bcast:not(.is-box) .bc-adj { --bcr: calc(100vw - 24px - env(safe-area-inset-right, 0px)); --bct: calc(46vh - env(safe-area-inset-top, 0px) - 12px);
+  left: calc(var(--bcr) / 1.28); top: calc(var(--bct) / 1.28); transform-origin: 100% 0; transform: translateX(-100%) scale(.78125);
+  transition: left .35s cubic-bezier(.2, .8, .2, 1), top .35s cubic-bezier(.2, .8, .2, 1), transform .35s cubic-bezier(.2, .8, .2, 1); }
+.pl.is-bcast.is-ctl:not(.is-box) .bc-adj { left: var(--bcr); top: calc(var(--bct) - 92px); transform: translateX(-100%); }
 /* pulso: estado (en zona / alto / bajo / subiendo…), objetivo, barra con tu rango y la marca de dónde vas, media */
 .bc-hr { margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(255, 255, 255, .12); --b0: 0%; --bw: 0%; --m: 0%; --tz: #30d158; }
 .bc-hr__top { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -2282,6 +2282,9 @@ body:has(.pl--live) #toast-root .toast--action { display: none; }
   .pl.is-bcast.is-ctl .bc { transform: scale(.82) translateY(92px); }
   .pl.is-bcast .hud-bugs { transform: translateY(150px); }
   .bc-prof { left: auto; width: 46%; }
+  /* los ± siguen en el borde derecho, más arriba para no pisar el perfil de la clase */
+  .pl.is-bcast:not(.is-box) .bc-adj { --bct: calc(30vh - env(safe-area-inset-top, 0px) - 12px); left: var(--bcr); top: var(--bct); transform: translateX(-100%); }
+  .pl.is-bcast.is-ctl:not(.is-box) .bc-adj { left: calc(var(--bcr) / .82); top: calc(var(--bct) / .82 - 92px); transform: translateX(-100%) scale(1.2195); }
 }
 
 /* ═════════════════ «Ruta real» (.is-rr, js/training/route-class.js) ═════════════════
