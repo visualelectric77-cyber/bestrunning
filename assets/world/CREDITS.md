@@ -63,3 +63,10 @@ una base de datos derivada: se publican con la misma licencia ODbL. La escena mu
 Los genera `tools/ciudad/bake.mjs` con las consultas `tools/ciudad/*.overpassql`. Los árboles de parques y bulevares
 que OSM no tiene uno a uno los siembra el script, y las fuentes de Cibeles y Neptuno se ponen a mano.
 Texturas y cielo: los de Neón, Costa y Bosque (CC0, ver arriba). El público y las hojas se dibujan en la app.
+
+## Lucía (`assets/world/lucia/`)
+
+- Cuerpo base y esqueleto: «Universal Base Characters» (Superhero Female), **Quaternius**, CC0 — https://quaternius.com/packs/universalbasecharacters.html
+- Animaciones (reposo, hablar, andar, trote, sprint): «Universal Animation Library», **Quaternius**, CC0 — https://quaternius.com/packs/universalanimationlibrary.html
+- La conversión a androide (carcasa, juntas, máscara, pecho con marcador de pulso, pelo, zapatillas), la sala y la cinta son propias
+  (`tools/lucia-lab/`). `voz.json` es la envolvente de volumen de los clips del pack de voz `audio/packs/lucia/` (no contiene audio).

@@ -1,0 +1,77 @@
+/* RITMUP · marcador del mundo «Lucía» (lo monta js/player/hud-lucia.js desde el reproductor). Compacto: arriba la clase,
+   la velocidad y el tramo; abajo el perfil, los datos y la música. El centro queda libre para la coach.
+   Reutiliza el andamiaje del modo retransmisión (.is-bcast: el HUD grande se recoge, el perfil queda abajo, los controles
+   salen al tocar) y pone esta placa (.is-lucia), igual que el box (.is-box). */
+.lx, .lx-data { --zc: #30D158; --nc: #FF9F0A; color: #fff; font-family: -apple-system, "SF Pro Display", system-ui, sans-serif; -webkit-font-smoothing: antialiased; pointer-events: none; }
+.lx .num, .lx-data .num { font-variant-numeric: tabular-nums; }
+.pl .lx .num, .pl .lx-data .num { font-family: -apple-system, "SF Pro Display", system-ui, sans-serif; }
+.lx [hidden], .lx-data [hidden] { display: none !important; }
+
+.lx { position: absolute; z-index: 3; left: 16px; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 10px); transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+.lx::before { content: ""; position: absolute; z-index: -1; left: -16px; right: -16px; top: calc(-10px - env(safe-area-inset-top, 0px)); bottom: -46px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, .68), rgba(0, 0, 0, .42) 70%, rgba(0, 0, 0, 0)); }
+.lx-bar { position: relative; display: flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 11px; background: rgba(10, 10, 12, .64); border: 1px solid rgba(255, 255, 255, .10); overflow: hidden; }
+.lx-bar b { font-size: 12px; font-weight: 700; letter-spacing: 1.6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lx-bar__seg { margin-left: 8px; font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, .6); white-space: nowrap; }
+.lx-bar__seg::before { content: "·  "; }
+.lx-bar__el { margin-left: auto; padding-left: 10px; font-size: 13.5px; font-weight: 700; color: rgba(255, 255, 255, .72); }
+.lx-bar__rem { margin-left: 14px; font-size: 13.5px; font-weight: 700; }
+.lx-bar__prog { position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: rgba(255, 255, 255, .16); }
+.lx-bar__prog i { display: block; height: 100%; background: #fff; transform-origin: 0 50%; transform: scaleX(0); }
+
+.lx-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 4px 0 6px; text-shadow: 0 1px 12px rgba(0, 0, 0, .6); }
+.lx-l { min-width: 0; }
+.lx-zone { display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 800; letter-spacing: 2.2px; color: var(--zc); white-space: nowrap; }
+.lx-zone i { width: 7px; height: 7px; border-radius: 50%; background: var(--zc); flex: none; }
+.lx-spdrow { display: flex; align-items: flex-end; gap: 8px; margin-top: 2px; }
+.lx-spd { font-size: 60px; line-height: .98; font-weight: 800; letter-spacing: -1px; }
+.lx-u { display: flex; flex-direction: column; gap: 4px; padding-bottom: 7px; }
+.lx-pace { display: flex; align-items: baseline; gap: 4px; }
+.lx-pace b { font-size: 13px; font-weight: 700; }
+.lx-pace small { font-size: 9.5px; font-weight: 700; letter-spacing: 1.2px; color: rgba(255, 255, 255, .6); }
+.lx-kmh { font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: rgba(255, 255, 255, .74); }
+.lx-incl { font-size: 11px; font-weight: 700; letter-spacing: .8px; color: rgba(255, 255, 255, .85); }
+.lx-incl:empty { display: none; }
+.lx-r { text-align: right; flex: none; }
+.lx-lab { font-size: 10.5px; font-weight: 700; letter-spacing: 1.5px; color: rgba(255, 255, 255, .62); }
+.lx-left { font-size: 34px; line-height: 1.12; font-weight: 800; }
+.lx[data-cd="1"] .lx-left { font-size: 46px; line-height: 1; color: var(--nc); }
+.lx-next { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.lx-next i { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 9px solid var(--nc); }
+.lx-next i[data-up="0"] { border-bottom: 0; border-top: 9px solid var(--nc); }
+.lx[data-next="0"] .lx-next i { display: none; }
+.lx[data-next="0"] .lx-next { color: rgba(255, 255, 255, .8); }
+
+.lx-data { position: absolute; z-index: 3; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); transition: opacity .25s; }
+.lx-nums { display: flex; align-items: baseline; gap: 14px; padding: 0 10px; white-space: nowrap; }
+.lx-nums span { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
+.lx-nums small { font-size: 10.5px; font-weight: 700; letter-spacing: 1.3px; color: rgba(255, 255, 255, .6); }
+.lx-nums b { font-size: 15px; font-weight: 800; }
+.lx-hr em { font-style: normal; font-size: 10.5px; font-weight: 800; color: #0b0c0e; padding: 2px 5px 1px; border-radius: 4px; align-self: center; }
+.lx-np { display: flex; align-items: center; gap: 2px; margin-top: 7px; padding: 0 10px; font-size: 11.5px; font-weight: 600; color: rgba(255, 255, 255, .78); white-space: nowrap; overflow: hidden; }
+.lx-np i { width: 2.4px; background: var(--zc); border-radius: 1px; height: 7px; }
+.lx-np i:nth-child(2) { height: 11px; } .lx-np i:nth-child(3) { height: 5px; }
+.lx-np span { margin-left: 8px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ── En la app (js/screens/player.js) ── */
+/* del marcador de TV solo quedan los botones ± (salen con los controles), en columna a la derecha, en la franja libre */
+.pl.is-lucia .bc > :not(.bc-adj) { display: none; }
+.pl.is-lucia .bc, .pl.is-lucia.is-ctl .bc { left: auto; right: 12px; top: 46%; width: 0; transform: none; }
+.pl.is-lucia .bc-adj { left: auto; right: 0; top: 0; }
+/* el perfil de la clase, en una placa baja y redondeada, encima de los datos */
+.pl.is-lucia .bc-prof { left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 56px); }
+.pl.is-lucia .bc-prof__head, .pl.is-lucia .bc-prof__ax { display: none; }
+.pl.is-lucia .bc-prof__body { height: 46px; padding: 6px 10px; border-radius: 12px; background: rgba(10, 10, 12, .64); border: 1px solid rgba(255, 255, 255, .10); }
+/* al tocar, la placa baja bajo los botones de arriba y los datos se apartan */
+.pl.is-lucia.is-ctl .lx { transform: translateY(92px); }
+.pl.is-lucia.is-ctl .lx-data { opacity: 0; }
+.pl.is-lucia .hud-bugs { transform: translateY(210px); }
+.pl.is-lucia.is-ctl .hud-bugs { transform: translateY(302px); }
+/* plano final de la clase */
+.pl.is-lucia.is-finale .lx, .pl.is-lucia.is-finale .lx-data { display: none; }
+/* apaisado: Lucía corre a la izquierda; el marcador, a la derecha */
+@media (orientation: landscape) {
+  .lx { left: auto; width: 44%; }
+  .lx-data { left: auto; width: 44%; }
+  .pl.is-lucia .bc-prof { left: auto; width: 44%; }
+}

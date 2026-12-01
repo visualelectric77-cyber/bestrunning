@@ -1,0 +1,395 @@
+// RITMUP · «Lucía» v2 · el cuerpo: malla continua con esqueleto (65 huesos) y animaciones hechas por un animador
+// (Quaternius, CC0: reposo, hablar, andar, trote, sprint), convertida en androide en tools/lucia-lab/v2/build.py.
+// Aquí: carga del binario, esqueleto de three (SkinnedMesh), mezcla de animaciones por velocidad y el material:
+// carcasa de perla / juntas de fibra decididas POR PÍXEL con un campo de distancia (bordes limpios), filos de luz de zona,
+// pelo esculpido y el visor-pantalla de la voz.
+const BARS = 9;
+
+const VERT = /* glsl */ `
+#include <common>
+#include <skinning_pars_vertex>
+attribute vec4 aF;                   // F (m, >0 carcasa), P (m a la costura), G (filo de luz 0..1), oclusión
+attribute vec3 aUvM;                 // u, v (visor), material (0 cuerpo, 1 pelo, 2 visor)
+varying vec3 vN, vW;
+varying vec4 vF;
+varying vec3 vUvM;
+void main() {
+  vec3 transformed = position;
+  vec3 objectNormal = normal;
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  #include <skinning_vertex>
+  vec4 wp = modelMatrix * vec4(transformed, 1.0);
+  vW = wp.xyz;
+  vN = normalize(mat3(modelMatrix) * objectNormal);
+  vF = aF; vUvM = aUvM;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+
+const FRAG = /* glsl */ `
+precision highp float;
+uniform float uGlow, uTime, uTalk, uDigit, uDigitK, uBlink, uLevel, uBpm, uHrPh, uBeatP, uEffort, uBreath;
+uniform vec3 uHrCol;
+uniform float uBars[${BARS}];
+uniform vec3 uVozCol;
+varying vec3 vN, vW;
+varying vec4 vF;
+varying vec3 vUvM;
+ENV_CHUNK
+float seg(vec2 p, vec2 a, vec2 b, float w) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return 1.0 - smoothstep(w, w * 1.6, length(pa - ba * h)); }
+float digit(vec2 p, float n) {
+  float w = 0.13;
+  float A = seg(p, vec2(-0.45, 0.9), vec2(0.45, 0.9), w), B = seg(p, vec2(0.5, 0.82), vec2(0.5, 0.08), w), C = seg(p, vec2(0.5, -0.08), vec2(0.5, -0.82), w);
+  float D = seg(p, vec2(-0.45, -0.9), vec2(0.45, -0.9), w), E = seg(p, vec2(-0.5, -0.08), vec2(-0.5, -0.82), w), G = seg(p, vec2(-0.42, 0.0), vec2(0.42, 0.0), w);
+  if (n < 1.5) return max(B, C);
+  if (n < 2.5) return max(max(max(A, B), max(G, E)), D);
+  return max(max(max(A, B), max(G, C)), D);
+}
+// dígito de 7 segmentos completo (0–9) para las pulsaciones
+float seg7(vec2 p, int n) {
+  int MASK[10] = int[10](63, 6, 91, 79, 102, 109, 125, 7, 127, 111);
+  int k = MASK[clamp(n, 0, 9)]; float w = 0.15, a = 0.0;
+  if ((k & 1) != 0) a = max(a, seg(p, vec2(-0.42, 0.9), vec2(0.42, 0.9), w));
+  if ((k & 2) != 0) a = max(a, seg(p, vec2(0.5, 0.80), vec2(0.5, 0.10), w));
+  if ((k & 4) != 0) a = max(a, seg(p, vec2(0.5, -0.10), vec2(0.5, -0.80), w));
+  if ((k & 8) != 0) a = max(a, seg(p, vec2(-0.42, -0.9), vec2(0.42, -0.9), w));
+  if ((k & 16) != 0) a = max(a, seg(p, vec2(-0.5, -0.10), vec2(-0.5, -0.80), w));
+  if ((k & 32) != 0) a = max(a, seg(p, vec2(-0.5, 0.80), vec2(-0.5, 0.10), w));
+  if ((k & 64) != 0) a = max(a, seg(p, vec2(-0.40, 0.0), vec2(0.40, 0.0), w));
+  return a;
+}
+float gs(float u, float c, float s) { float d = (u - c) / s; return exp(-d * d); }
+// un latido de electrocardiograma (u 0..1): P, QRS, T
+float ecg(float u) { return 0.10 * gs(u, 0.18, 0.035) - 0.13 * gs(u, 0.365, 0.012) + 1.0 * gs(u, 0.40, 0.013) - 0.24 * gs(u, 0.436, 0.014) + 0.22 * gs(u, 0.63, 0.05); }
+void main() {
+  vec3 N = normalize(vN);
+  vec3 V = normalize(cameraPosition - vW);
+  if (!gl_FrontFacing) N = -N;
+  float nv = clamp(dot(N, V), 0.0, 1.0);
+  vec3 R = reflect(-V, N);
+  float fres = pow(1.0 - nv, 5.0);
+  float ao = smoothstep(0.05, 0.9, vF.w);
+  int m = int(vUvM.z + 0.5);
+  vec3 col;
+  if (m == 0) {
+    float F = vF.x, P = vF.y;
+    float e = fwidth(F) * 1.1 + 0.00015;
+    float shell = smoothstep(-e, e, F);
+    // carcasa: perla con barniz (vira a frío en los bordes)
+    vec3 alb = mix(vec3(0.80, 0.79, 0.80), vec3(0.72, 0.76, 0.84), fres * 0.8);
+    alb = mix(alb, alb * vec3(1.05, 0.94, 0.90), uEffort * 0.5);          // con el esfuerzo, la perla se calienta un punto
+    float so = mix(0.30, 1.0, ao);
+    vec3 sc = envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, 0.16) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so;
+    sc = min(sc, vec3(1.08));
+    // junta: fibra oscura satinada, con un tejido muy fino
+    vec3 f0 = vec3(0.045, 0.047, 0.052);
+    vec3 jc = envCol(R, 0.36) * (f0 + (1.0 - f0) * fres) * mix(0.25, 1.0, ao) + envCol(N, 1.0) * vec3(0.012) * ao;
+    col = mix(jc, sc, shell);
+    // canto de la carcasa: sombra en la junta pegada al borde (relieve) y un filo claro en el canto
+    col *= 1.0 - 0.6 * exp(-max(-F, 0.0) / 0.0022) * (1.0 - shell);
+    col += envCol(R, 0.2) * 0.25 * exp(-abs(F - 0.0006) / 0.0005) * shell;
+    // costuras de diseño y filo de luz del color de la zona
+    float groove = (1.0 - smoothstep(0.0007, 0.0014, P)) * shell;
+    col = mix(col, col * 0.12, groove);
+    // marcador de pulso: una ventana rehundida en el propio pecho (coordenadas en metros sobre la superficie)
+    {
+      vec2 p = (vUvM.xy - 0.5) * 0.40;
+      vec2 wh = vec2(0.072, 0.050); float wr = 0.016;
+      vec2 dq = abs(p) - (wh - wr);
+      float sd = length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0) - wr;
+      float aa = fwidth(sd) * 1.2 + 0.0002;
+      float inside = 1.0 - smoothstep(-aa, aa, sd);
+      float on = step(1.0, uBpm);
+      vec3 scol = mix(uZone, uHrCol, on);
+      // la carcasa se oscurece hacia el hueco (está rehundido)
+      col *= 1.0 - 0.30 * exp(-max(sd - 0.004, 0.0) / 0.006);
+      // vidrio con el marcador
+      vec3 glass = envCol(R, 0.06) * (0.04 + 0.96 * fres) + envCol(R, 0.45) * 0.02;
+      vec2 q = p / wh; float scr = 0.0;
+      float u = fract(q.x * 0.75 - uHrPh);
+      float yy = mix(0.16 * sin((q.x * 2.0 - uBreath) * 3.14159), ecg(u) * 0.62, on);
+      float d = abs(q.y - (-0.60 + yy));
+      float hd = 0.40 + 0.60 * smoothstep(0.0, 1.0, fract(q.x * 0.375 - uHrPh * 0.5 + 0.5));
+      scr += (1.0 - smoothstep(0.045, 0.095, d)) * hd * (1.0 - smoothstep(0.82, 0.94, abs(q.x)));
+      scr += exp(-d * d / 0.05) * 0.10 * (1.0 - smoothstep(0.7, 0.95, abs(q.x)));
+      if (on > 0.5) {
+        int b = int(uBpm + 0.5); int c2 = b / 100, c1 = (b / 10) % 10, c0 = b % 10;
+        float st = 0.50, x0 = c2 > 0 ? -st : -st * 0.5; vec2 sz = vec2(0.19, 0.30); float yc = 0.34;
+        if (c2 > 0) scr += seg7((q - vec2(x0, yc)) / sz, c2);
+        scr += seg7((q - vec2(x0 + (c2 > 0 ? st : 0.0), yc)) / sz, c1);
+        scr += seg7((q - vec2(x0 + (c2 > 0 ? 2.0 * st : st), yc)) / sz, c0);
+      }
+      vec3 screen = glass * (0.55 + 0.45 * smoothstep(0.0, -0.010, sd)) + scol * (scr * (1.5 + 1.6 * uBeatP) + exp(-dot(q, q) * 1.2) * 0.07 * uBeatP);
+      col = mix(col, screen, inside);
+      // bisel fino de metal y un aro de luz que late
+      vec3 mf0 = vec3(0.92, 0.70, 0.52);
+      float bezel = smoothstep(-aa, aa, sd) * (1.0 - smoothstep(0.0026 - aa, 0.0026 + aa, sd));
+      col = mix(col, min(envCol(R, 0.2) * (mf0 + (1.0 - mf0) * fres) * 1.1, vec3(1.0)), bezel);
+      float halo = smoothstep(0.0024, 0.0030, sd) * (1.0 - smoothstep(0.0030, 0.0058, sd));
+      col += scol * halo * (0.45 + 1.5 * uBeatP);
+    }
+    float line = smoothstep(0.0009, 0.0015, F) * (1.0 - smoothstep(0.0030, 0.0038, F)) * vF.z;
+    col += mix(uZone, uHrCol, 0.5 * step(1.0, uBpm)) * uGlow * line * (1.0 + 0.9 * uBeatP);   // los filos laten con tu pulso
+  } else if (m == 1) {                            // casco y coleta: la misma perla que la carcasa (la cara es la máscara negra)
+    vec3 alb = mix(vec3(0.80, 0.79, 0.80), vec3(0.72, 0.76, 0.84), fres * 0.8);
+    float so = mix(0.30, 1.0, ao);
+    col = min(envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, 0.16) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so, vec3(1.08));
+  } else if (m == 3) {                            // coletero: metal champán
+    vec3 f0 = vec3(0.92, 0.70, 0.52);
+    col = min(envCol(R, 0.2) * (f0 + (1.0 - f0) * fres) * 1.1, vec3(1.0));
+  } else {                                        // máscara: vidrio negro; dentro, las ondas de la voz
+    vec3 glass = envCol(R, 0.04) * (0.05 + 0.95 * fres) + envCol(R, 0.4) * 0.02;
+    vec2 p = vec2(vUvM.x * 2.0 - 1.0, vUvM.y * 2.0 - 1.0);
+    float cy = 0.22, scr = 0.0;
+    float quiet = (1.0 - uTalk) * (1.0 - uDigitK);
+    // en silencio: una línea fina que respira (y «parpadea»)
+    float ln = (1.0 - smoothstep(0.010, 0.026, abs(p.y - cy))) * (1.0 - smoothstep(0.40, 0.56, abs(p.x)));
+    scr += ln * (0.50 + 0.22 * sin(uTime * 1.3)) * quiet * (1.0 - uBlink);
+    // hablando: ondas de voz (barras simétricas, más altas en el centro, que siguen el volumen real)
+    float x = p.x / 0.60;
+    if (abs(x) < 1.0) {
+      float n = 25.0, t = (x * 0.5 + 0.5) * n, fi = floor(t), cxb = abs(fract(t) - 0.5);
+      float c = fi / (n - 1.0) * 2.0 - 1.0;
+      float env = exp(-c * c * 2.4);
+      float osc = 0.5 + 0.5 * sin(uTime * (10.0 + 4.0 * sin(fi * 1.7)) + fi * 2.1);
+      float h = 0.022 + uLevel * env * (0.30 + 0.70 * osc) * 0.52;
+      float bar = (1.0 - smoothstep(0.22, 0.32, cxb)) * (1.0 - smoothstep(h, h + 0.022, abs(p.y - cy)));
+      scr += bar * uTalk * (1.0 - uDigitK);
+    }
+    // cuenta atrás: 3 · 2 · 1 en grande
+    scr += digit(vec2(p.x / 0.26, (p.y - cy) / 0.40), uDigit) * uDigitK;
+    col = glass + mix(uVozCol, uZone, 0.30) * scr * 2.6;
+  }
+  gl_FragColor = vec4(col, 1.0);
+  OUTPUT_CHUNK
+}`;
+
+const sstep = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+export async function createBody(ctx, { base, ENV, U }) {
+  const { THREE } = ctx;
+  const r = await fetch(base + 'lucia2.bin');
+  if (!r.ok) throw new Error('lucia: no se pudo cargar lucia2.bin');
+  const buf = await r.arrayBuffer();
+  const dv = new DataView(buf); const hl = dv.getUint32(0, true);
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
+  const off = 4 + hl, n = head.count, st = head.stride;
+  const pos = new Float32Array(n * 3), nor = new Int8Array(n * 3), si = new Uint16Array(n * 4), sw = new Uint8Array(n * 4), aF = new Float32Array(n * 4), aU = new Float32Array(n * 3);
+  const d = new DataView(buf, off, n * st);
+  for (let i = 0; i < n; i++) {
+    const o = i * st;
+    pos[i * 3] = d.getFloat32(o, true); pos[i * 3 + 1] = d.getFloat32(o + 4, true); pos[i * 3 + 2] = d.getFloat32(o + 8, true);
+    nor[i * 3] = d.getInt8(o + 12); nor[i * 3 + 1] = d.getInt8(o + 13); nor[i * 3 + 2] = d.getInt8(o + 14);
+    aU[i * 3 + 2] = d.getUint8(o + 15);
+    for (let k = 0; k < 4; k++) { si[i * 4 + k] = d.getUint8(o + 16 + k); sw[i * 4 + k] = d.getUint8(o + 20 + k); }
+    aF[i * 4] = (d.getInt16(o + 24, true) / 32767) * head.fScale; aF[i * 4 + 1] = (d.getUint16(o + 26, true) / 65535) * head.pScale;
+    aF[i * 4 + 2] = d.getUint8(o + 28) / 255; aF[i * 4 + 3] = d.getUint8(o + 29) / 255;
+    aU[i * 3] = d.getUint8(o + 30) / 255; aU[i * 3 + 1] = d.getUint8(o + 31) / 255;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
+  g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
+  g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4, true));
+  g.setAttribute('aF', new THREE.BufferAttribute(aF, 4));
+  g.setAttribute('aUvM', new THREE.BufferAttribute(aU, 3));
+  const io = off + n * st;
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf.slice(io, io + head.index * 4)), 1));
+  const anim = new Float32Array(buf.slice(io + head.index * 4, io + head.index * 4 + head.animFloats * 4));
+
+  // esqueleto
+  const NB = head.bones.length;
+  const bones = [], byName = {};
+  const m4 = new THREE.Matrix4(), sc = new THREE.Vector3();
+  const restQ = new Float32Array(NB * 4);
+  const rig = new THREE.Group();
+  head.bones.forEach((b, i) => {
+    const bone = new THREE.Bone(); bone.name = b.name;
+    m4.fromArray(b.rest); m4.decompose(bone.position, bone.quaternion, sc);
+    restQ.set([bone.quaternion.x, bone.quaternion.y, bone.quaternion.z, bone.quaternion.w], i * 4);
+    bones.push(bone); byName[b.name] = i;
+  });
+  head.bones.forEach((b, i) => { (b.parent >= 0 ? bones[b.parent] : rig).add(bones[i]); });
+  rig.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(bones);
+  const mesh = new THREE.SkinnedMesh(g, new THREE.ShaderMaterial({
+    uniforms: U, vertexShader: VERT, side: THREE.DoubleSide,
+    fragmentShader: FRAG.replace('ENV_CHUNK', ENV).replace('OUTPUT_CHUNK', ctx.shaders.OUTPUT),
+  }));
+  mesh.frustumCulled = false;
+  mesh.add(rig);
+  mesh.bind(skeleton, new THREE.Matrix4());
+
+  // animaciones: por clip, cuaterniones locales [fotograma][hueso] y la posición de la pelvis
+  const clips = {};
+  for (const [k, c] of Object.entries(head.clips)) {
+    const q = anim.subarray(c.off, c.off + c.frames * NB * 4), p = anim.subarray(c.off + c.frames * NB * 4, c.off + c.frames * NB * 4 + c.frames * 3);
+    let mz = 0; for (let f = 0; f < c.frames; f++) mz += p[f * 3 + 2]; mz /= c.frames;
+    const mean = new Float32Array(NB * 4);
+    for (let f = 0; f < c.frames; f++) for (let b = 0; b < NB; b++) {
+      const o = f * NB * 4 + b * 4; const sg = q[o] * q[b * 4] + q[o + 1] * q[b * 4 + 1] + q[o + 2] * q[b * 4 + 2] + q[o + 3] * q[b * 4 + 3] < 0 ? -1 : 1;
+      for (let j = 0; j < 4; j++) mean[b * 4 + j] += q[o + j] * sg;
+    }
+    for (let b = 0; b < NB; b++) { const l = Math.hypot(mean[b * 4], mean[b * 4 + 1], mean[b * 4 + 2], mean[b * 4 + 3]) || 1; for (let j = 0; j < 4; j++) mean[b * 4 + j] /= l; }
+    clips[k] = { q, p, frames: c.frames, dur: c.dur, meanZ: mz, mean };
+  }
+  const Q = new Float32Array(NB * 4), PV = new Float32Array(3), TQ = new Float32Array(NB * 4);
+  const iPel = byName.pelvis;
+  /** Suma en Q/PV la pose del clip en la fase ph (0..1) con peso wgt (la primera llamada de cada fotograma pone a cero). */
+  function add(clip, ph, wgt, first, bounce = 1, amp = 1) {
+    const c = clips[clip]; if (!c || wgt <= 0.0001) return;
+    const x = (ph - Math.floor(ph)) * c.frames; const i0 = Math.floor(x) % c.frames, i1 = (i0 + 1) % c.frames, t = x - Math.floor(x);
+    const a = i0 * NB * 4, b = i1 * NB * 4, q = c.q;
+    for (let k = 0; k < NB; k++) {
+      const o = k * 4;
+      let x0 = q[a + o], y0 = q[a + o + 1], z0 = q[a + o + 2], w0 = q[a + o + 3];
+      let x1 = q[b + o], y1 = q[b + o + 1], z1 = q[b + o + 2], w1 = q[b + o + 3];
+      if (x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1 < 0) { x1 = -x1; y1 = -y1; z1 = -z1; w1 = -w1; }
+      let qx = x0 + (x1 - x0) * t, qy = y0 + (y1 - y0) * t, qz = z0 + (z1 - z0) * t, qw = w0 + (w1 - w0) * t;
+      if (amp < 0.999) {                              // amplitud: hacia la pose media del clip (zancada y braceo más cortos)
+        const M = c.mean; let mx = M[o], my = M[o + 1], mz2 = M[o + 2], mw = M[o + 3];
+        if (mx * qx + my * qy + mz2 * qz + mw * qw < 0) { mx = -mx; my = -my; mz2 = -mz2; mw = -mw; }
+        qx = mx + (qx - mx) * amp; qy = my + (qy - my) * amp; qz = mz2 + (qz - mz2) * amp; qw = mw + (qw - mw) * amp;
+      }
+      if (first) { Q[o] = qx * wgt; Q[o + 1] = qy * wgt; Q[o + 2] = qz * wgt; Q[o + 3] = qw * wgt; } else {
+        if (Q[o] * qx + Q[o + 1] * qy + Q[o + 2] * qz + Q[o + 3] * qw < 0) { qx = -qx; qy = -qy; qz = -qz; qw = -qw; }
+        Q[o] += qx * wgt; Q[o + 1] += qy * wgt; Q[o + 2] += qz * wgt; Q[o + 3] += qw * wgt;
+      }
+    }
+    const p = c.p; const pz = c.meanZ + ((p[i0 * 3 + 2] + (p[i1 * 3 + 2] - p[i0 * 3 + 2]) * t) - c.meanZ) * bounce;
+    const px = p[i0 * 3] + (p[i1 * 3] - p[i0 * 3]) * t, py = p[i0 * 3 + 1] + (p[i1 * 3 + 1] - p[i0 * 3 + 1]) * t;
+    if (first) { PV[0] = px * wgt; PV[1] = py * wgt; PV[2] = pz * wgt; } else { PV[0] += px * wgt; PV[1] += py * wgt; PV[2] += pz * wgt; }
+  }
+  /** Mezcla hacia otro clip solo una lista de huesos (gestos al hablar con un brazo, sin dejar de correr). */
+  function overlay(clip, ph, list, wgt) {
+    const c = clips[clip]; if (!c || wgt <= 0.001) return;
+    const x = (ph - Math.floor(ph)) * c.frames; const i0 = Math.floor(x) % c.frames, i1 = (i0 + 1) % c.frames, t = x - Math.floor(x);
+    const a = i0 * NB * 4, b = i1 * NB * 4, q = c.q;
+    for (const k of list) {
+      const o = k * 4;
+      let qx = q[a + o] + (q[b + o] - q[a + o]) * t, qy = q[a + o + 1] + (q[b + o + 1] - q[a + o + 1]) * t, qz = q[a + o + 2] + (q[b + o + 2] - q[a + o + 2]) * t, qw = q[a + o + 3] + (q[b + o + 3] - q[a + o + 3]) * t;
+      if (Q[o] * qx + Q[o + 1] * qy + Q[o + 2] * qz + Q[o + 3] * qw < 0) { qx = -qx; qy = -qy; qz = -qz; qw = -qw; }
+      Q[o] += (qx - Q[o]) * wgt; Q[o + 1] += (qy - Q[o + 1]) * wgt; Q[o + 2] += (qz - Q[o + 2]) * wgt; Q[o + 3] += (qw - Q[o + 3]) * wgt;
+    }
+  }
+  const chain = (root) => { const out = []; const walk = (i) => { out.push(i); head.bones.forEach((b, k) => { if (b.parent === i) walk(k); }); }; walk(byName[root]); return out; };
+  const ARM_R = chain('clavicle_r'), ARM_L = chain('clavicle_l'), HEADC = [byName.neck_01, byName.Head];
+  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), ax = new THREE.Vector3();
+  const qp = new THREE.Quaternion(), qd = new THREE.Quaternion(), XA = new THREE.Vector3(1, 0, 0), YA = new THREE.Vector3(0, 1, 0), ZA = new THREE.Vector3(0, 0, 1);
+  /** Gira un hueso alrededor de un eje del ESQUELETO (X = lateral, Z = vertical), no del suyo: L' = P⁻¹ · D · P · L. */
+  function turn(name, axis, deg) {
+    const b = bones[byName[name]]; if (!b || !deg) return;
+    qp.identity(); const up = []; let p = b.parent; while (p && p.isBone) { up.push(p.quaternion); p = p.parent; }
+    for (let i = up.length - 1; i >= 0; i--) qp.multiply(up[i]);
+    qd.setFromAxisAngle(axis, (deg * Math.PI) / 180);
+    qa.copy(qp).invert().multiply(qd).multiply(qp).multiply(b.quaternion); b.quaternion.copy(qa);
+  }
+  const feet = [[0, 0, 0, 0], [0, 0, 0, 0]];
+  const v3 = new THREE.Vector3();
+  let tIdle = 0;
+
+  /**
+   * s = { v (km/h), phase (0..1 zancada), dt, talk (0..1 gesto al hablar), level (0..1 voz), nod (grados), bounce }
+   */
+  function update(s) {
+    const v = s.v;
+    const w = sstep(0.25, 2.2, v), r1 = sstep(5.8, 7.6, v), r2 = sstep(8.8, 13.2, v);
+    const amp = 0.66 + 0.34 * sstep(7.0, 10.5, v);       // trote suave = zancada y braceo cortos; se abren al acelerar
+    tIdle += s.dt;
+    const wIdle = 1 - w, wWalk = w * (1 - r1), wJog = w * r1 * (1 - r2), wSpr = w * r1 * r2;
+    let first = true;
+    if (wIdle > 0.0001) { add('idle', tIdle / clips.idle.dur, wIdle, first); first = false; }
+    if (wWalk > 0.0001) { add('walk', s.phase, wWalk, first); first = false; }
+    if (wJog > 0.0001) { add('jog', s.phase, wJog, first, (s.bounce ?? 1) * amp, amp); first = false; }
+    if (wSpr > 0.0001) { add('sprint', s.phase, wSpr, first, s.bounce ?? 1); first = false; }
+    // con un gesto en marcha, ese brazo deja de bracear (va hacia la pose media) para que el gesto se lea
+    const g = s.gest, gw = g ? g.w : 0;
+    if (gw > 0.001 && RIGHT.has(g.kind)) overlayMean(ARM_R, gw * 0.85);
+    if (gw > 0.001 && BOTH.has(g.kind)) { overlayMean(ARM_R, gw * 0.6); overlayMean(ARM_L, gw * 0.6); }
+    for (let k = 0; k < NB; k++) {
+      const o = k * 4; const l = Math.hypot(Q[o], Q[o + 1], Q[o + 2], Q[o + 3]) || 1;
+      bones[k].quaternion.set(Q[o] / l, Q[o + 1] / l, Q[o + 2] / l, Q[o + 3] / l);
+    }
+    bones[iPel].position.set(PV[0], PV[1], PV[2]);
+    // postura de cinta: las carreras de la biblioteca van muy echadas hacia delante (de videojuego); aquí se endereza
+    // el tronco y la cabeza vuelve a mirar al frente. s.upright = cuánto (1 = del todo)
+    const back = (s.upright ?? 1) * (15 * wJog + 5 * wSpr);          // en el tramo rápido se echa algo más adelante
+    if (back > 0.01) { turn('spine_01', XA, -back * 0.55); turn('spine_02', XA, -back * 0.45); turn('neck_01', XA, back * 0.55); }
+    // brazos de corredora: los codos más pegados al cuerpo que en la animación (que los abre mucho)
+    const tuck = (s.tuck ?? 1) * (11 * wJog + 9 * wSpr + 3 * wWalk);
+    if (tuck > 0.01) { turn('upperarm_l', YA, tuck); turn('upperarm_r', YA, -tuck); }
+    // cuenta atrás: el brazo derecho sube con el puño a la altura de la cara
+    if (s.raise > 0.001) { turn('upperarm_r', XA, -52 * s.raise); turn('upperarm_r', YA, 34 * s.raise); turn('lowerarm_r', XA, -30 * s.raise); }
+    // tu avatar: con el esfuerzo (tus pulsaciones) respira más hondo y más rápido, sube los hombros y carga la cabeza
+    const ef = s.effort || 0;
+    if (ef > 0.001 || w < 0.99) {
+      const br = Math.sin((s.breath || 0) * Math.PI * 2), k = 0.8 + 3.6 * ef;
+      turn('spine_03', XA, -k * (0.5 + 0.5 * br)); turn('clavicle_l', YA, -k * 0.9 * (0.5 + 0.5 * br)); turn('clavicle_r', YA, k * 0.9 * (0.5 + 0.5 * br));
+      turn('neck_01', XA, 5 * ef * ef); turn('spine_02', XA, 3 * ef * ef);
+    }
+    if (gw > 0.001) gesture(g.kind, gw, g.t || 0);
+    // cabeceo al hablar
+    if (s.nod) turn('Head', XA, s.nod);
+    // coleta: se echa atrás con la velocidad y se balancea a un lado y otro con cada zancada (el segundo tramo, con retraso)
+    if (byName.pony_01 != null) {
+      const run = w * (0.35 + 0.65 * r1), a2 = Math.PI * 2;
+      turn('pony_01', XA, 5 + 12 * run + 5 * run * Math.cos(a2 * 2 * (s.phase - 0.08)));
+      turn('pony_01', YA, 13 * run * Math.sin(a2 * (s.phase - 0.10)));
+      turn('pony_02', XA, 6 * run + 7 * run * Math.cos(a2 * 2 * (s.phase - 0.20)));
+      turn('pony_02', YA, 17 * run * Math.sin(a2 * (s.phase - 0.24)));
+    }
+  }
+  const RIGHT = new Set(['sube', 'baja', 'animo', 'bien', 'agua']), BOTH = new Set(['pecho', 'calma', 'brazos']);
+  function overlayMean(list, wgt) {
+    const M = clips.jog.mean;
+    for (const k of list) {
+      const o = k * 4; let mx = M[o], my = M[o + 1], mz = M[o + 2], mw = M[o + 3];
+      const l = Math.hypot(Q[o], Q[o + 1], Q[o + 2], Q[o + 3]) || 1;
+      if (mx * Q[o] + my * Q[o + 1] + mz * Q[o + 2] + mw * Q[o + 3] < 0) { mx = -mx; my = -my; mz = -mz; mw = -mw; }
+      Q[o] = Q[o] / l + (mx - Q[o] / l) * wgt; Q[o + 1] = Q[o + 1] / l + (my - Q[o + 1] / l) * wgt; Q[o + 2] = Q[o + 2] / l + (mz - Q[o + 2] / l) * wgt; Q[o + 3] = Q[o + 3] / l + (mw - Q[o + 3] / l) * wgt;
+    }
+  }
+  /**
+   * Gestos CON SENTIDO: Lucía hace lo que dice. Giros sobre los ejes del esqueleto (X lateral, Y delante-atrás, Z vertical),
+   * w = cuánto (0..1, entra y sale suave), t = segundos desde que empezó la frase.
+   */
+  function gesture(kind, w, t) {
+    const pump = Math.sin(t * 6.5), up = Math.max(0, pump);
+    switch (kind) {
+      case 'pecho':    // «relaja los hombros y abre el pecho»: hombros atrás y abajo, pecho arriba, brazos algo abiertos
+        turn('spine_03', XA, -9 * w); turn('spine_02', XA, -4 * w); turn('clavicle_l', ZA, 13 * w); turn('clavicle_r', ZA, -13 * w);
+        turn('clavicle_l', YA, 5 * w); turn('clavicle_r', YA, -5 * w); turn('upperarm_l', YA, -13 * w); turn('upperarm_r', YA, 13 * w); break;
+      case 'alto':     // «mirada al frente, cuerpo alto»: se estira
+        turn('spine_01', XA, -4 * w); turn('spine_03', XA, -5 * w); turn('neck_01', XA, 4 * w); break;
+      case 'brazos':   // «brazos a noventa grados»: codos pegados y braceo recto
+        turn('upperarm_l', YA, 9 * w); turn('upperarm_r', YA, -9 * w); turn('lowerarm_l', XA, -14 * w); turn('lowerarm_r', XA, -14 * w); break;
+      case 'respira':  // respiración honda: el pecho sube y los hombros acompañan
+        turn('spine_03', XA, -7 * w); turn('clavicle_l', YA, -6 * w); turn('clavicle_r', YA, 6 * w); turn('neck_01', XA, -3 * w); break;
+      case 'sube':     // «subimos»: la mano marca hacia arriba, dos veces
+        turn('upperarm_r', XA, (-96 - 12 * up) * w); turn('upperarm_r', YA, 22 * w); turn('lowerarm_r', XA, -30 * w); break;
+      case 'baja':     // «bajamos»: la mano empuja hacia abajo
+        turn('upperarm_r', XA, (-52 + 16 * up) * w); turn('upperarm_r', YA, 10 * w); turn('lowerarm_r', XA, 18 * w); break;
+      case 'animo':    // «¡vamos!»: puño al frente
+        turn('upperarm_r', XA, (-60 - 16 * up) * w); turn('upperarm_r', YA, 12 * w); turn('lowerarm_r', XA, -18 * w); break;
+      case 'bien':     // «¡muy bien!»: puño arriba junto al hombro
+        turn('upperarm_r', XA, (-38 - 6 * up) * w); turn('upperarm_r', YA, 30 * w); turn('lowerarm_r', XA, -48 * w); break;
+      case 'agua':     // «un trago de agua»: la mano a la boca
+        turn('upperarm_r', XA, -72 * w); turn('upperarm_r', YA, -8 * w); turn('lowerarm_r', XA, -62 * w); break;
+      case 'calma':    // «trote suave»: los dos brazos bajan el ritmo
+        turn('upperarm_l', XA, (-28 + 10 * up) * w); turn('upperarm_r', XA, (-28 + 10 * up) * w); turn('lowerarm_l', XA, 14 * w); turn('lowerarm_r', XA, 14 * w); break;
+      case 'duda':     // «¿cómo vas?»: ladea la cabeza
+        turn('Head', YA, 11 * w); turn('neck_01', ZA, 6 * w); break;
+      default: break;
+    }
+  }
+  /** Pies en el espacio de `space` (Object3D): [[x, y, altura, –]…] para las sombras de la banda. */
+  function feetIn(inv) {
+    mesh.updateMatrixWorld(true);
+    ['foot_l', 'foot_r'].forEach((nm, k) => {
+      v3.setFromMatrixPosition(bones[byName[nm]].matrixWorld).applyMatrix4(inv);
+      feet[k][0] = v3.x; feet[k][1] = v3.y - 0.06; feet[k][2] = Math.max(0, v3.z - 0.105);
+    });
+    return feet;
+  }
+  return { mesh, update, feetIn, head, clips, bones, byName };
+}

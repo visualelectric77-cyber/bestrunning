@@ -42,6 +42,7 @@ import { createRaceGuide } from '../training/race-guide.js';
 import { createSpeedTracker, createSpeedSim } from '../training/watch-speed.js';
 import { amrapResultText, amrapCompare } from '../training/amrap.js';
 import { boxHudModel, mountBoxHud } from '../player/hud-box.js';
+import { luciaHudModel, mountLuciaHud } from '../player/hud-lucia.js';
 import { loadRoute, loadCatalog, applyRouteWorld, worldEligible, worldRouteKm } from '../training/route-class.js';
 
 /** Hápticas que marca el reloj de la clase (cuenta atrás, cambio de tramo, final): en la app nativa las da el
@@ -445,6 +446,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
   // Mundo box (beta, Perfil › Laboratorio): las clases con AMRAP van en el box de CrossFit con su marcador (hud-box.js)
   const boxLab = boxLabOn();
   let boxHud = null;          // { update, destroy } del marcador del box, mientras la clase va en ese mundo
+  let luciaHud = false;       // mundo Lucía: la coach corre en el centro de la pantalla y la clase lleva su marcador compacto
+  let luciaMk = null;         // { update, destroy } del marcador de Lucía (hud-lucia.js)
   let boxRes = null;          // resultado del último bloque AMRAP (dato del motor + récord) para el marcador y la pizarra
   let tvHintT = null;
   let finale = false;         // plano final en curso
@@ -1185,11 +1188,12 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   /* ═════════════════ Render: en marcha (HUD de retransmisión §16) ═════════════════ */
   function renderLive() {
+    luciaHud = luciaHudOn();
     const first = engine ? engine.getState().segment : workout.segments[0];
     const zc = zoneColor(first?.zone);
     const musicLbl = !appMusic ? 'Modo Mi música' : musicOn ? 'Apagar música' : 'Encender música';
     el.innerHTML = `
-      <div class="pl pl--live${ytLive ? ' pl--yt' : ''}${appMusic ? '' : ' is-own-music'}${appMusic && !musicOn ? ' is-music-off' : ''}${tvOn ? ' is-tv' : ''}${(bcast || boxHudOn()) && !ytLive ? ' is-bcast' : ''}${boxHudOn() ? ' is-box' : ''}${rrMapOn() ? ' is-rr' : ''}" data-status="ready" data-zone="${esc(first?.zone || 'jog')}" style="--zc:${zc};--nc:${zc}">
+      <div class="pl pl--live${ytLive ? ' pl--yt' : ''}${appMusic ? '' : ' is-own-music'}${appMusic && !musicOn ? ' is-music-off' : ''}${tvOn ? ' is-tv' : ''}${(bcast || boxHudOn() || luciaHud) && !ytLive ? ' is-bcast' : ''}${boxHudOn() ? ' is-box' : ''}${luciaHud && !boxHudOn() ? ' is-lucia' : ''}${rrMapOn() ? ' is-rr' : ''}" data-status="ready" data-zone="${esc(first?.zone || 'jog')}" style="--zc:${zc};--nc:${zc}">
         <div class="pl-bg pl-bg--live" aria-hidden="true">
           <i class="pl-bg__tint is-on" data-ref="tint0" style="--tc:${zc}"></i>
           <i class="pl-bg__tint" data-ref="tint1" style="--tc:${zc}"></i>
@@ -1199,7 +1203,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
         <div class="pl-world" data-ref="world" aria-hidden="true"></div>
         ${ytLive ? ytLiveHtml() : ''}
         <div class="hud" data-ref="hud">
-          ${bcast || boxHudOn() ? bcastHtml() : ''}
+          ${bcast || boxHudOn() || luciaHud ? bcastHtml() : ''}
           <header class="hud-top hud-plate">
             <div class="hud-top__l">
               <span class="hud-top__title">${esc(workout.title || 'Entrenamiento')}</span>
@@ -1359,6 +1363,10 @@ export function mount(el, { params = {}, query = {} } = {}) {
     boxHud = null;
     if (boxHudOn() && refs.hud) {
       try { boxHud = mountBoxHud(refs.hud, { logoHtml: wordmarkSvg({ cls: 'bx-logo', label: '' }) }); } catch (err) { boxHud = null; reportOnce(err); }
+    }
+    luciaMk = null;
+    if (luciaHud && !boxHud && refs.hud) {
+      try { luciaMk = mountLuciaHud(refs.hud); } catch (err) { luciaMk = null; reportOnce(err); }
     }
     mo('destroy');
     try {
@@ -1813,7 +1821,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
           reducedMotion: reducedMotion(),
           tvMode: tvOn,
           theme: (sceneThemeId = themePick().id),
-          strideBob: visuals.strideBob !== false,
+          strideBob: visuals.strideBob !== false && sceneThemeId !== 'lucia',   // Lucía te mira de frente: cámara en trípode
           treadmill: getState().treadmill || null,
           onError: () => sceneFail(),
           onMoment: (type, data) => onSceneMoment(type, data),
@@ -1884,7 +1892,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     // (el escenario ya llega en createScene3D({ theme }); si falló y el núcleo cayó a 'blank', no se reintenta aquí)
     // §15.3: nada de máscaras que recorten el fondo — los rectángulos del HUD son solo información de composición
     scall('setLayout', { dim: 0 });
-    scall('setStrideBob', visuals.strideBob !== false);
+    scall('setStrideBob', visuals.strideBob !== false && sceneThemeId !== 'lucia');
     if (ghost) scall('setGhost', { trace: ghost.trace, label: ghost.label });
     if (engine) feedScene(engine.getState());
     lastAnalyser = undefined;
@@ -1969,6 +1977,41 @@ export function mount(el, { params = {}, query = {} } = {}) {
   /** ¿Esta clase va en el box? Interruptor activado, la clase tiene un bloque AMRAP y no se ha elegido otro mundo a mano. */
   function boxWanted() {
     return boxLab && (sessionTheme == null || sessionTheme === AUTO_THEME) && !!workout?.segments?.some((g) => g && g.amrap);
+  }
+  /** Mundo Lucía: la coach (una robot) corre de frente en el centro de la pantalla, así que la clase lleva un marcador
+   *  compacto que deja libre el centro. Con YouTube o sin 3D no hay mundo: el marcador de siempre. */
+  function luciaHudOn() {
+    try { return themePick().id === 'lucia' && !ytLive && visuals.quality !== 'off'; } catch { return false; }
+  }
+  /** Marcador de Lucía: lo mismo que ve el HUD de siempre (se leen sus textos), y tu pulso para la robot (su avatar). */
+  function luciaSync(s) {
+    if (!luciaMk) return;
+    const seg = s.segment;
+    if (!seg) return;
+    const segs = engine ? engine.getSegments() : (workout.segments || []);
+    const nx = segs[s.segIndex + 1] || null;
+    const pb = refs.pulse;
+    const bpm = pb && !pb.hidden ? Number(refs.pulseNum?.textContent) || 0 : 0;
+    let z = 0;
+    if (bpm > 0) {
+      if (cache.lxZb !== bpm) { cache.lxZb = bpm; try { cache.lxZ = hrZoneOf(bpm, getState().profile || {}); } catch { cache.lxZ = 0; } }
+      z = cache.lxZ || 0;
+    }
+    let obj = '';
+    try { const t = hrTargetForZone(seg.zone, getState().profile || {}); if (t && t.min > 0 && t.max > 0) obj = `obj. ${t.min}–${t.max}`; } catch { /* sin objetivo */ }
+    const name = seg.stage > 0 ? `Escalón ${seg.stage}` : (seg.label || zoneName(seg.zone));
+    luciaMk.update(luciaHudModel(s, {
+      title: workout.title || '', n: segs.length, elapsed: refs.elapsed?.textContent || '', remaining: refs.remaining?.textContent || '',
+      total: s.totalSec || workout.totalSec || 1, zoneName: name, pace: refs.pace?.textContent || '–:––',
+      incl: (refs.incline?.textContent || '').replace(/^[·\s]+/, '').trim(),
+      next: nx ? { zone: nx.zone, speed: nx.speed, sec: nx.sec } : null,
+      km: refs.km?.textContent || fmt.km(s.distanceKm), kcal: refs.kcal?.textContent || '0',
+      hr: bpm, hrZone: z, hrObj: obj, np: appMusic && musicOn ? (refs.npTxt?.textContent || '') : '',
+    }));
+    // tu pulso, a la escena: Lucía lo lleva en el pecho, respira y se cansa contigo (se reenvía cada pocos segundos)
+    cache.lxN = (cache.lxN || 0) + 1;
+    const key = `${bpm}:${z}`;
+    if (cache.lxHr !== key || cache.lxN % 12 === 0) { cache.lxHr = key; sceneEvent('hr', { bpm, zone: z, max: Number(getState().profile?.hrMax) || 0 }); }
   }
   /** ¿Lleva el marcador del box? (con vídeo de YouTube o sin 3D no hay mundo: el marcador de siempre). */
   function boxHudOn() {
@@ -2793,8 +2836,9 @@ export function mount(el, { params = {}, query = {} } = {}) {
     // Laboratorio YouTube: se decide ANTES del desbloqueo (la sesión nace ya en 'playback') y de initMusic (la DJ ni
     // se carga). El modo TV no aplica: el reproductor necesita su recuadro y nuestros datos completos.
     if (ytWanted()) {
-      ytLive = true; ytSession = true; musicOn = false; tvOn = false; root?.classList.remove('is-bcast', 'is-box');
+      ytLive = true; ytSession = true; musicOn = false; tvOn = false; root?.classList.remove('is-bcast', 'is-box', 'is-lucia');
       if (boxHud) { try { boxHud.destroy(); } catch { /* ya no está */ } boxHud = null; }
+      if (luciaMk) { try { luciaMk.destroy(); } catch { /* ya no está */ } luciaMk = null; }
     }
     else if (ytBg === 'youtube') ytBg = 'world'; // «Vídeo de YouTube» sin enlace: la clase de siempre
     unlockAudioNow();
@@ -2870,6 +2914,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
         // Subtítulos de retransmisión (motion.js): la frase que dice el coach, en una línea sobre el lower third
         onCue: (cue) => {
           if (cue?.text && !CAP_SKIP.has(cue.kind) && !CAP_NUM.test(cue.text)) mo('caption', cue.text);
+          // Mundo Lucía: la robot habla (ondas en la máscara) y gesticula con lo que dice la coach. Solo se le avisa: no toca el audio
+          if (sceneThemeId === 'lucia' && cue && cue.kind !== 'tick' && (cue.clips || cue.text)) sceneEvent('voice', { clips: cue.clips || null, text: cue.text || '', kind: cue.kind });
           // Vídeo de YouTube en iPhone (no se deja bajar): el aviso de cambio para el vídeo mientras se dice
           if (yt && !muted && YT_HOLD_KINDS.has(cue?.kind) && YT_NO_VOLUME) ytCall('holdForVoice');
         },
@@ -3591,8 +3637,9 @@ export function mount(el, { params = {}, query = {} } = {}) {
     try { speedTick(s); } catch (err) { reportOnce(err); }
     updateGhost(s);
     updateProfile(s);
-    if (bcast || boxHud) { try { bcSync(s); } catch (err) { reportOnce(err); } }
+    if (bcast || boxHud || luciaMk) { try { bcSync(s); } catch (err) { reportOnce(err); } }
     if (boxHud) { try { boxSync(s); } catch (err) { reportOnce(err); } }
+    if (luciaMk) { try { luciaSync(s); } catch (err) { reportOnce(err); } }
     mo('tick', s);
   }
 

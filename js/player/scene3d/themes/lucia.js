@@ -1,0 +1,378 @@
+// RITMUP · escenario «Lucía». La coach, una robot de carcasas duras, corre DE FRENTE en su cinta,
+// en una sala oscura de hojas de luz del color de la zona. Entorno estático (luz horneada en Blender); lo único vivo
+// es ella: 18 piezas rígidas movidas por gait.js (zancada a la velocidad real, pies clavados a la banda).
+//   · velocidad del tramo → cadencia, zancada y braceo            · zona → color de las hojas de luz y de sus filos
+//   · cuenta atrás 3-2-1 → brazo arriba y dígito en el visor      · voz de la coach → ecualizador del visor y cabeceo
+// No toca el audio: la voz llega como evento ('voice', { level } o { env, dur }) desde quien sabe qué clip suena.
+import { gaitParams, PARTS } from './lucia/gait.js';
+import { createBody } from './lucia/body.js';
+import { createRoom } from './lucia/room.js';
+import { worldUrl } from './kit/world.js';
+
+export const meta = {
+  id: 'lucia',
+  name: 'Lucía',
+  description: 'Tu coach corre contigo, de frente, en una cinta de luz: su zancada es tu velocidad.',
+};
+
+const base = () => (globalThis.__LUCIA_ASSETS || worldUrl('lucia', ''));
+const BELT_Z = 0.16;                 // altura de la banda sobre el suelo (m)
+const NB = PARTS.length;
+const BARS = 9;
+
+const CHAR_VERT = /* glsl */ `
+uniform mat4 uBone[${NB}];
+attribute vec4 aInfo;                // pieza, material, oclusión, – (0..1)
+attribute vec2 aUv;
+varying vec3 vN, vW, vL;
+varying float vMat, vAO;
+varying vec2 vUv;
+void main() {
+  int bi = int(aInfo.x * 255.0 + 0.5);
+  mat4 B = uBone[bi];
+  vec4 lp = B * vec4(position, 1.0);
+  vec4 wp = modelMatrix * lp;
+  vL = lp.xyz; vW = wp.xyz;
+  vN = normalize(mat3(modelMatrix) * (mat3(B) * normal));
+  vMat = aInfo.y * 255.0; vAO = aInfo.z; vUv = aUv;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+
+// Entorno de la sala para los reflejos. Con la luz horneada: un panorama con DOS grupos (R = luz blanca, G = luz de
+// zona, que se tiñe en vivo) en tres niveles de desenfoque. Sin él (o mientras carga): un entorno analítico parecido.
+const ENV = /* glsl */ `
+uniform sampler2D uEnv;              // atlas: nítido arriba (½ alto), medio y difuso debajo
+uniform float uEnvOn, uWhiteK, uZoneK, uEnvGain;
+uniform vec3 uZone;
+const float PI = 3.14159265;
+vec2 eqUv(vec3 d) { return vec2(atan(-d.x, d.z) / (2.0 * PI) + 0.5, acos(clamp(d.y, -1.0, 1.0)) / PI); }   // centro = delante de ella (+Z)
+vec2 envAnalytic(vec3 d, float blur) {
+  float w = 0.06 + blur * 0.6;
+  float top = smoothstep(0.55 - w, 0.95, dot(d, normalize(vec3(-0.30, 0.78, 0.55)))) * 3.2;       // caja de luz
+  top += smoothstep(0.80 - w, 1.0, d.y) * 1.6;                                                      // cenital
+  float az = abs(atan(d.x, -d.z));                                                                  // 0 = detrás de ella
+  float side = smoothstep(w + 0.35, 0.0, abs(az - 0.62)) * smoothstep(-0.25 - w, 0.1, d.y) * smoothstep(0.75 + w, 0.35, d.y);
+  float fl = smoothstep(0.0, -0.5, d.y) * 0.05;
+  return vec2(top + 0.012, side * 4.5 + fl + 0.01) * 0.2;
+}
+vec2 envRG(vec3 d, float rough) {
+  if (uEnvOn < 0.5) return envAnalytic(d, rough);
+  vec2 uv = eqUv(d);
+  uv.x = clamp(uv.x, 0.004, 0.996); uv.y = clamp(uv.y, 0.006, 0.994);
+  vec2 a = texture2D(uEnv, vec2(uv.x, uv.y * 0.5)).rg;                              // nítido
+  vec2 b = texture2D(uEnv, vec2(uv.x * 0.5, 0.5 + uv.y * 0.25)).rg;                 // medio
+  vec2 c = texture2D(uEnv, vec2(0.5 + uv.x * 0.25, 0.5 + uv.y * 0.125)).rg;         // difuso (irradiancia)
+  a = a * a * uEnvGain; b = b * b * uEnvGain; c = c * c * uEnvGain;
+  float t = clamp(rough * 2.0, 0.0, 2.0);
+  return t < 1.0 ? mix(a, b, t) : mix(b, c, t - 1.0);
+}
+vec3 envCol(vec3 d, float rough) { vec2 e = envRG(d, rough); return vec3(e.r * uWhiteK) + uZone * (e.g * uZoneK); }
+`;
+
+const CHAR_FRAG = /* glsl */ `
+precision highp float;
+uniform float uGlow, uTime, uTalk, uDigit, uDigitK, uBlink, uDebug;
+uniform float uBars[${BARS}];
+uniform vec3 uVozCol;
+varying vec3 vN, vW, vL;
+varying float vMat, vAO;
+varying vec2 vUv;
+${'ENV_CHUNK'}
+float seg(vec2 p, vec2 a, vec2 b, float w) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return 1.0 - smoothstep(w, w * 1.6, length(pa - ba * h)); }
+// dígito de 7 segmentos (para la cuenta atrás en el visor). p en −1..1
+float digit(vec2 p, float n) {
+  float w = 0.13;
+  float A = seg(p, vec2(-0.45, 0.9), vec2(0.45, 0.9), w), B = seg(p, vec2(0.5, 0.82), vec2(0.5, 0.08), w), C = seg(p, vec2(0.5, -0.08), vec2(0.5, -0.82), w);
+  float D = seg(p, vec2(-0.45, -0.9), vec2(0.45, -0.9), w), E = seg(p, vec2(-0.5, -0.08), vec2(-0.5, -0.82), w), F = seg(p, vec2(-0.5, 0.82), vec2(-0.5, 0.08), w), G = seg(p, vec2(-0.42, 0.0), vec2(0.42, 0.0), w);
+  if (n < 1.5) return max(B, C);
+  if (n < 2.5) return max(max(max(A, B), max(G, E)), D);
+  return max(max(max(A, B), max(G, C)), D);
+}
+void main() {
+  vec3 N = normalize(vN);
+  vec3 V = normalize(cameraPosition - vW);
+  if (!gl_FrontFacing) N = -N;
+  float nv = clamp(dot(N, V), 0.0, 1.0);
+  vec3 R = reflect(-V, N);
+  int m = int(vMat + 0.5);
+  float ao = smoothstep(0.08, 0.92, vAO);
+  float fres = pow(1.0 - nv, 5.0);
+  vec3 col;
+  if (m == 0) {                                   // carcasa perla: difuso claro + barniz
+    vec3 alb = mix(vec3(0.80, 0.79, 0.80), vec3(0.72, 0.76, 0.84), fres * 0.8);     // perla: vira a frío en los bordes
+    vec3 dif = envCol(N, 1.0) * alb * (0.26 + 0.74 * ao);
+    float so = mix(0.30, 1.0, ao);
+    vec3 coat = envCol(R, 0.05) * (0.05 + 0.95 * fres) * so * 1.15;                  // barniz
+    vec3 sheen = envCol(R, 0.40) * 0.085 * so;                                       // la laca de debajo
+    col = min(dif + coat + sheen, vec3(1.08));          // sin destellos: el brillo del barniz no dispara el resplandor
+  } else if (m == 1 || m == 2) {                  // grafito de las juntas (metal)
+    vec3 f0 = m == 1 ? vec3(0.22, 0.225, 0.24) : vec3(0.36, 0.37, 0.39);
+    float so = mix(0.25, 1.0, ao);
+    col = min(envCol(R, m == 1 ? 0.34 : 0.24) * (f0 + (1.0 - f0) * fres) * so + envCol(N, 1.0) * 0.01 * ao, vec3(0.9));
+  } else if (m == 3) {                            // suela
+    col = envCol(N, 1.0) * vec3(0.02) * ao + envCol(R, 0.5) * (0.03 + 0.5 * fres) * ao;
+  } else if (m == 4) {                            // visor: vidrio negro con una pantalla dentro
+    vec3 glass = envCol(R, 0.03) * (0.06 + 0.94 * fres);
+    vec2 p = vec2(vUv.x * 2.0 - 1.0, vUv.y * 2.0 - 1.0);         // −1..1 a lo ancho del arco y en altura
+    float asp = 5.4;                                             // el visor es mucho más ancho que alto
+    float scr = 0.0;
+    // en silencio: una línea que respira (y parpadea)
+    float line = (1.0 - smoothstep(0.10, 0.20, abs(p.y + 0.02))) * (1.0 - smoothstep(0.30, 0.44, abs(p.x)));
+    scr += line * (0.55 + 0.25 * sin(uTime * 1.3)) * (1.0 - uTalk) * (1.0 - uDigitK) * (1.0 - uBlink);
+    // hablando: ecualizador
+    float bx = (p.x / 0.46) * 0.5 + 0.5;
+    if (bx > 0.0 && bx < 1.0) {
+      float fi = floor(bx * ${BARS}.0); int i = int(fi);
+      float h = 0.0;
+      for (int k = 0; k < ${BARS}; k++) if (k == i) h = uBars[k];
+      float cx = abs(fract(bx * ${BARS}.0) - 0.5);
+      float bar = (1.0 - smoothstep(0.26, 0.34, cx)) * (1.0 - smoothstep(h * 0.78 + 0.06, h * 0.78 + 0.14, abs(p.y)));
+      scr += bar * uTalk * (1.0 - uDigitK);
+    }
+    // cuenta atrás: 3 · 2 · 1
+    scr += digit(vec2(p.x * asp / 1.9, p.y * 1.25), uDigit) * uDigitK;
+    col = glass + uVozCol * scr * 2.4;
+  } else if (m == 6) {                            // embellecedores: metal champán pulido
+    vec3 f0 = vec3(0.92, 0.70, 0.52);
+    col = min(envCol(R, 0.2) * (f0 + (1.0 - f0) * fres) * mix(0.3, 1.0, ao) * 1.1 + f0 * envCol(N, 1.0) * 0.05, vec3(1.05));
+  } else {                                        // filos de luz del color de la zona
+    col = uZone * uGlow * (0.75 + 0.25 * nv);
+  }
+  gl_FragColor = vec4(col, 1.0);
+  OUTPUT_CHUNK
+}`;
+
+async function loadBin(THREE, url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`lucia: no se pudo cargar ${url}`);
+  const buf = await r.arrayBuffer();
+  const dv = new DataView(buf);
+  const hl = dv.getUint32(0, true);
+  const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
+  const off = 4 + hl, n = head.count, st = head.stride;
+  const pos = new Float32Array(n * 3), nor = new Int8Array(n * 3), info = new Uint8Array(n * 4), uv = new Uint8Array(n * 2);
+  const d = new DataView(buf, off, n * st);
+  const k = head.posScale / 32767;
+  for (let i = 0; i < n; i++) {
+    const o = i * st;
+    pos[i * 3] = d.getInt16(o, true) * k; pos[i * 3 + 1] = d.getInt16(o + 2, true) * k; pos[i * 3 + 2] = d.getInt16(o + 4, true) * k;
+    nor[i * 3] = d.getInt8(o + 8); nor[i * 3 + 1] = d.getInt8(o + 9); nor[i * 3 + 2] = d.getInt8(o + 10);
+    info[i * 4] = d.getUint8(o + 11); info[i * 4 + 1] = d.getUint8(o + 12); info[i * 4 + 2] = d.getUint8(o + 13);
+    uv[i * 2] = d.getUint8(o + 14); uv[i * 2 + 1] = d.getUint8(o + 15);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
+  g.setAttribute('aInfo', new THREE.BufferAttribute(info, 4, true));
+  g.setAttribute('aUv', new THREE.BufferAttribute(uv, 2, true));
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf.slice(off + n * st, off + n * st + head.index * 4)), 1));
+  return { geo: g, head };
+}
+
+export async function createTheme(ctx) {
+  const { THREE, root, rig, post, util } = ctx;
+  const { clamp, clamp01, damp, smoothstep } = util;
+  const B = base();
+
+  post.set({ toneMapping: 'aces', exposure: 0.95, bloomStrength: 0.27, bloomThreshold: 0.93, bloomRadius: 0.4, vignette: 0.32, saturation: 1.03 });
+  if (globalThis.__LUCIA_VIEW) post.set({ bloomStrength: 0, vignette: 0 });      // vistas de revisión: sin resplandor
+  ctx.scene.background = new THREE.Color('#020304');
+
+  // escenario: los datos vienen en los ejes de Blender (Z arriba, ella mira a −Y); aquí se giran (Y arriba, mira a +Z)
+  const stage = new THREE.Group();
+  stage.rotation.x = -Math.PI / 2;
+  root.add(stage);
+
+  const zone = new THREE.Color();
+  const envU = { uEnv: { value: null }, uEnvOn: { value: 0 }, uWhiteK: { value: 0.33 }, uZoneK: { value: 0.30 }, uEnvGain: { value: 64 }, uZone: { value: zone } };
+  const charU = {
+    ...envU,
+    uGlow: { value: 1.5 }, uTime: { value: 0 }, uLevel: { value: 0 }, uBpm: { value: 0 }, uHrPh: { value: 0 }, uBeatP: { value: 0 }, uEffort: { value: 0 }, uBreath: { value: 0 },
+    uHrCol: { value: new THREE.Color('#30D158') }, uTalk: { value: 0 }, uDigit: { value: 3 }, uDigitK: { value: 0 }, uBlink: { value: 0 },
+    uBars: { value: new Float32Array(BARS) }, uVozCol: { value: new THREE.Color(0.85, 0.95, 1.0) },
+  };
+  // el cuerpo: malla con esqueleto y animaciones (body.js)
+  const body = await createBody(ctx, { base: B, ENV, U: charU });
+  const actor = new THREE.Group();          // Lucía sobre la banda
+  actor.position.set(0, 0.05, BELT_Z);
+  actor.add(body.mesh); stage.add(actor);
+  const invActor = new THREE.Matrix4();
+
+  // sala (luz horneada) — se monta en room.js si está el horneado; si no, un suelo y una banda de respaldo
+  let room = null;
+  try {
+    room = await createRoom(ctx, { base: B, stage, envU, zone, BELT_Z, ENV });
+  } catch (e) { console.warn('lucia: sin sala horneada', e?.message || e); }
+  if (!room) {
+    const fl = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshBasicMaterial({ color: 0x07080a }));
+    stage.add(fl);
+    const belt = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 2.1), new THREE.MeshBasicMaterial({ color: 0x101114 }));
+    belt.position.set(0, 0.15, BELT_Z); stage.add(belt);
+  }
+
+  // envolventes de la voz de la coach (un nivel por clip, 30 por segundo): solo lectura, no toca el audio
+  let VOZ = null;
+  fetch(B + 'voz.json').then((r) => (r.ok ? r.json() : null)).then((j) => { VOZ = j; }).catch(() => {});
+  function phraseEnv(ids) {
+    let dur = 0; const env = []; const rate = VOZ?.rate || 30;
+    for (const id of ids) {
+      const c = VOZ?.clips?.[id];
+      if (!c) { dur += 1.1; for (let k = 0; k < Math.round(1.1 * rate); k++) env.push(110 + 60 * Math.sin(k * 0.9)); continue; }
+      const b = atob(c[1]); for (let k = 0; k < b.length; k++) env.push(b.charCodeAt(k));
+      dur += c[0]; const n = Math.round(dur * rate); while (env.length < n) env.push(0); env.length = n;
+    }
+    return { dur, env, rate };
+  }
+
+  // la marca, en la consola de la cinta (texto del núcleo: versalitas de retransmisión)
+  try {
+    const mark = ctx.textPlane('RITMUP', { size: 72, weight: 800, tracking: 0.34, height: 0.030, intensity: 0.85, pad: 0.2 });
+    mark.position.set(0, BELT_Z + 0.806, 0.952); mark.renderOrder = 6; root.add(mark);
+  } catch { /* sin texto: la consola se queda con sus filos */ }
+
+  // ── estado vivo
+  const P = {};
+  const out = new Float32Array(NB * 16);
+  let v = 0, phase = 0.1, portrait = true, hudVersion = -1, started = false;
+  let talk = 0, talkT = 0, voice = null, voiceT0 = 0, level = 0, nodPh = 0;
+  let cd = 0, cdN = 3, cdHold = 0, gateFlash = 0, blinkT = 4.4, lookX = 0;
+  let gKind = 'talk', gW = 0, gPh = 0;
+  const gest = { kind: 'talk', w: 0, t: 0 };
+  // tu pulso (evento 'hr' { bpm, zone 1–5, max }): Lucía es tu avatar — marcador en el pecho, color de tu zona, respiración y cansancio
+  const HRC = ['#64D2FF', '#64D2FF', '#30D158', '#FFD60A', '#FF9F0A', '#FF375F'].map((h) => new THREE.Color(h));
+  const hr = { bpm: 0, target: 0, zone: 0, max: 0, ph: 0, effort: 0, breath: 0 };
+  const armR = { raise: 0, kind: 'count', wob: 0 };
+  const bars = charU.uBars.value;
+  const view = () => globalThis.__LUCIA_VIEW || null;
+
+  let frameCamera = function () {
+    const T = rig.target;
+    const vw = view();
+    if (vw === 'side') { T.position.set(5.6, 1.15, 0.0); T.lookAt.set(0, 1.05, 0); T.fov = 24; T.shift.set(0, 0); return; }
+    if (vw === 'head') { T.position.set(0.25, 1.78, 1.5); T.lookAt.set(0, 1.74, 0); T.fov = 24; T.shift.set(0, 0); return; }
+    if (vw === 'front') { T.position.set(0, 1.15, 5.6); T.lookAt.set(0, 1.05, 0); T.fov = 24; T.shift.set(0, 0); return; }
+    if (portrait) {
+      if (vw === 'full') { T.position.set(0, 1.34, 5.6); T.lookAt.set(0, 1.235, 0); T.fov = 28.8; T.shift.set(0, 0); return; }   // cuerpo entero (el primer boceto)
+      // plano medio de monitora: de muslos a cabeza, cerca; la consola y los agarres de la cinta, abajo
+      T.position.set(0, 1.40, 4.05); T.lookAt.set(0, 1.40, 0); T.fov = 29.5; T.shift.set(0, 0);
+    } else {
+      // horizontal: Lucía a la izquierda, como una monitora en su vídeo; a la derecha queda sitio para el perfil
+      T.position.set(0, 1.42, 3.3); T.lookAt.set(0, 1.42, 0); T.fov = 23.5; T.shift.set(-0.42, 0);
+    }
+  };
+  const camB = { p: new THREE.Vector3(), l: new THREE.Vector3() };
+  let push = 0;
+  const frame0 = frameCamera;
+  frameCamera = () => { frame0(); camB.p.copy(rig.target.position); camB.l.copy(rig.target.lookAt); };
+  frameCamera(); rig.snap();
+
+  const inst = {
+    director: false,                          // nada de planos de retransmisión: aquí la cámara es un trípode
+    resize({ aspect }) {
+      const p = aspect < 0.9; hudVersion = ctx.hud.version;
+      if (p !== portrait) { portrait = p; frameCamera(); rig.snap(); } else frameCamera();
+    },
+    update(f) {
+      const dt = f.dt;
+      if (ctx.hud.version !== hudVersion) { hudVersion = ctx.hud.version; frameCamera(); }
+      // velocidad: la del tramo, con la inercia de una cinta (≈ 1 km/h por segundo); parada en pausa y antes de empezar
+      const ov = globalThis.__LUCIA_KMH;                       // laboratorio: velocidad a mano
+      const target = ov != null ? ov : (f.running && !f.paused && f.status === 'running' ? f.speed : 0);
+      if (!started) { v = target; started = true; }
+      const rate = target > v ? 1.6 : 2.6;
+      v += clamp(target - v, -rate * dt, rate * dt);
+      gaitParams(v, P);
+      phase = (phase + (v > 0.2 ? dt / P.T : 0)) % 1;
+
+      // voz: nivel 0..1 (de la envolvente del clip que suena, o del evento) → ecualizador y cabeceo
+      if (voice) {
+        const tt = f.time - voiceT0;
+        if (tt >= voice.dur) voice = null;
+        else if (voice.env) { const x = tt * voice.rate; const i = Math.floor(x); const a = voice.env[i] || 0, b = voice.env[i + 1] ?? a; level = (a + (b - a) * (x - i)); }
+        else level = 0.45 + 0.35 * Math.sin(tt * 17.0) * Math.sin(tt * 5.3 + 1.0);
+      } else level = damp(level, 0, 12, dt);
+      const speaking = voice ? 1 : 0;
+      talk = damp(talk, speaking, speaking ? 18 : 5, dt);
+      talkT += dt * (8 + 10 * level);
+      for (let i = 0; i < BARS; i++) {
+        const c = 1 - Math.abs(i - (BARS - 1) / 2) / (BARS / 2) * 0.55;
+        const tgt = clamp01(level * c * (0.65 + 0.5 * Math.sin(talkT * (0.7 + 0.13 * i) + i * 1.9)) + 0.06);
+        bars[i] = damp(bars[i], tgt, 26, dt);
+      }
+      nodPh += dt * 6.5;
+      const nod = talk * (1.6 * level * Math.sin(nodPh) + 1.2 * level);
+
+      // cuenta atrás: sube el brazo y enseña el dígito
+      cdHold = Math.max(0, cdHold - dt);
+      cd = damp(cd, cdHold > 0 ? 1 : 0, cdHold > 0 ? 9 : 5, dt);
+      gateFlash = Math.max(0, gateFlash - dt * 1.4);
+      blinkT -= dt; if (blinkT < -0.09) blinkT = 4.2 + 3.1 * Math.abs(Math.sin(f.time * 12.9898));
+      lookX = damp(lookX, 0, 2, dt);
+
+      // gesto: en la cuenta atrás manda el brazo arriba; hablando, el gesto de lo que dice (subimos, bajamos, muy bien…)
+      const gOn = voice && (f.time - voiceT0) > 0.12 && (f.time - voiceT0) < voice.dur - 0.15 ? 1 : 0;
+      gW = damp(gW, gOn, gOn ? 7 : 4.5, dt); gPh += dt * (4 + 6 * level);
+      if (cd > gW) { armR.kind = 'count'; armR.raise = cd * 0.92; armR.wob = 0; }
+      else { armR.kind = gKind; armR.raise = gW * 0.95; armR.wob = Math.sin(gPh) * (0.4 + level); }
+      gest.kind = gKind; gest.w = gKind === 'talk' ? 0 : gW * (1 - cd); gest.t = voice ? f.time - voiceT0 : gest.t + dt;
+      charU.uLevel.value = level;
+      // pulso: fase del latido, color de la zona y esfuerzo (sin sensor: el esfuerzo se estima de la velocidad)
+      hr.bpm = hr.target > 0 ? damp(hr.bpm || hr.target, hr.target, 1.2, dt) : 0;
+      const bps = (hr.bpm > 0 ? hr.bpm : 58 + 9 * v) / 60;
+      hr.ph += dt * bps; const fr = hr.ph % 1;
+      const beatP = Math.exp(-((fr / 0.07) ** 2)) + 0.55 * Math.exp(-(((fr - 0.19) / 0.07) ** 2));
+      const eTarget = hr.bpm > 0 ? clamp01((hr.bpm / (hr.max || 185) - 0.55) / 0.40) : clamp01((v - 5) / 11) * 0.8;
+      hr.effort = damp(hr.effort, eTarget, 0.6, dt);
+      hr.breath += dt * (0.24 + 0.62 * hr.effort);
+      charU.uBpm.value = Math.round(hr.bpm); charU.uHrPh.value = hr.ph % 64; charU.uBeatP.value = f.reducedMotion ? 0 : beatP;
+      charU.uEffort.value = hr.effort; charU.uBreath.value = hr.breath % 64;
+      if (hr.zone > 0) charU.uHrCol.value.lerp(HRC[Math.min(5, hr.zone)], 1 - Math.exp(-dt * 2)); else charU.uHrCol.value.copy(zone);
+      body.update({ v, phase, dt, gest, raise: cd, level, effort: hr.effort, breath: hr.breath, nod: nod * 0.6, bounce: globalThis.__LUCIA_BOUNCE ?? 0.6, upright: globalThis.__LUCIA_UP ?? 1 });
+      actor.updateMatrixWorld(true); invActor.copy(actor.matrixWorld).invert();
+
+      // cámara viva: se mece despacio a los lados y se acerca cuando el tramo aprieta (nada brusco)
+      if (!view() || view() === 'full') {
+        push = damp(push, clamp01((v - 8.5) / 5), 0.9, dt);
+        const k = f.reducedMotion ? 0 : 1, sw = Math.sin(f.time * 0.23);
+        rig.target.position.set(camB.p.x + sw * 0.09 * k, camB.p.y + Math.sin(f.time * 0.17 + 1.0) * 0.025 * k, camB.p.z - 0.42 * push * k);
+        rig.target.lookAt.set(camB.l.x + sw * 0.012 * k, camB.l.y + 0.02 * push * k, camB.l.z);
+      }
+      zone.copy(f.accent);
+      charU.uTime.value = f.time;
+      charU.uTalk.value = talk;
+      charU.uDigit.value = cdN; charU.uDigitK.value = smoothstep(0.35, 0.9, cd);
+      charU.uBlink.value = blinkT < 0 ? 1 : 0;
+      charU.uGlow.value = 1.5 + 1.0 * gateFlash + 0.25 * (f.reducedMotion ? 0 : f.spectrum.bass);
+      room?.update(f, { v, phase, P, feet: body.feetIn(invActor), gateFlash, actor });
+    },
+    event(type, data) {
+      if (type === 'countdown') { cdN = clamp(Math.round(data?.n ?? 3), 1, 3); cdHold = 1.15; }
+      else if (type === 'gate') { gateFlash = 1; cdHold = 0; post.pulse(0.05, 1.2); }
+      else if (type === 'voice') {
+        // { level } puntual, o { dur, env (Uint8Array/array 0..255 o 0..1), rate (muestras/s) } de un clip que empieza ahora
+        // del reproductor llega { clips, text } (lo que empieza a decir la coach); la envolvente sale de voz.json
+        if (data && !data.dur && data.clips && data.clips.length) data = { ...data, ...phraseEnv(data.clips) };
+        else if (data && !data.dur && data.text) data = { ...data, dur: clamp(String(data.text).length * 0.062, 0.8, 9) };
+        if (data && data.dur) {
+          let env = data.env || null;
+          if (env && env.length && Math.max(...env) > 1.5) env = Array.from(env, (x) => x / 255);
+          voice = { dur: data.dur, env, rate: data.rate || 30 }; voiceT0 = inst._time;
+          const id = String(data.clips?.[0] || '');
+          // el gesto sale de lo que dice (primer clip de la frase); si no hay uno con sentido, no gesticula: solo habla
+          gKind = /^form_1/.test(id) ? 'pecho' : /^form_3/.test(id) ? 'alto' : /^form_4/.test(id) ? 'brazos' : /^(breath|recover|pause)/.test(id) ? 'respira'
+            : /^(up|sprintpre|inclup|hrlow|wslow)/.test(id) ? 'sube' : /^(down|recoverpre|incldown|hrhigh|wfast)/.test(id) ? 'baja'
+            : /^(hard|last30|last10|now_sprint|now_fast|now_run|resume)/.test(id) ? 'animo' : /^(good|halfseg|finish)/.test(id) ? 'bien'
+            : /^hydration/.test(id) ? 'agua' : /^(now_jog|now_walk|now_cooldown|cooldownstart)/.test(id) ? 'calma' : /^checkin/.test(id) ? 'duda' : 'talk';
+        } else if (data && data.stop) voice = null;
+      } else if (type === 'hr') { hr.target = Number(data?.bpm) || 0; hr.zone = Number(data?.zone) || 0; hr.max = Number(data?.max) || hr.max; }
+      else if (type === 'seek') { voice = null; cdHold = 0; }
+      else if (type === 'finish') post.pulse(0.06, 2.5);
+      room?.event?.(type, data);
+    },
+    dispose() { room?.dispose?.(); },
+    _time: 0, _debug: { get v() { return v; }, get phase() { return phase; }, P, out, charU },
+  };
+  const upd = inst.update;
+  inst.update = (f) => { inst._time = f.time; upd(f); };
+  return inst;
+}
