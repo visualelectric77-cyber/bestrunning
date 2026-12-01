@@ -120,7 +120,9 @@ export function headCamera(p, out, { gain = 2.2, win = 3.0, turn = 0.4, lean = 0
   const k = p.w;
   out.dx = p.x * gain * k;
   out.dy = p.y * gain * k;
-  out.dz = -p.z * lean * k;          // te acercas a la pantalla ⇒ la cámara avanza un poco
+  // te acercas a la pantalla (p.z = distancia, así que baja ⇒ negativa) ⇒ la cámara avanza un poco: en el rig, avanzar es
+  // un dz negativo (la cámara mira hacia −Z). Hasta la 1.45.2 el signo estaba al revés y la cámara retrocedía.
+  out.dz = p.z * lean * k;
   out.win = win;
   out.yaw = -p.yaw * turn * k;       // giras a tu derecha ⇒ la mirada va a la derecha (yaw de cámara negativo)
   out.pitch = p.pitch * turn * 0.7 * k;

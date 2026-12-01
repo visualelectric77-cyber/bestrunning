@@ -189,7 +189,7 @@ export async function createTheme(ctx) {
     ...envU,
     uGlow: { value: 1.5 }, uTime: { value: 0 }, uLevel: { value: 0 }, uBpm: { value: 0 }, uHrPh: { value: 0 }, uBeatP: { value: 0 }, uEffort: { value: 0 }, uBreath: { value: 0 },
     uHrCol: { value: new THREE.Color('#30D158') }, uTalk: { value: 0 }, uDigit: { value: 3 }, uDigitK: { value: 0 }, uBlink: { value: 0 },
-    uBars: { value: new Float32Array(BARS) }, uVozCol: { value: new THREE.Color(0.85, 0.95, 1.0) },
+    uBars: { value: new Float32Array(BARS) }, uVozCol: { value: new THREE.Color(0.85, 0.95, 1.0) }, uLook: { value: new THREE.Vector2() },
   };
   // el cuerpo: malla con esqueleto y animaciones (body.js)
   const body = await createBody(ctx, { base: B, ENV, U: charU });
@@ -240,7 +240,17 @@ export async function createTheme(ctx) {
   const gest = { kind: 'talk', w: 0, t: 0 };
   // tu pulso (evento 'hr' { bpm, zone 1–5, max }): Lucía es tu avatar — marcador en el pecho, color de tu zona, respiración y cansancio
   const HRC = ['#64D2FF', '#64D2FF', '#30D158', '#FFD60A', '#FF9F0A', '#FF375F'].map((h) => new THREE.Color(h));
-  const hr = { bpm: 0, target: 0, zone: 0, max: 0, ph: 0, effort: 0, breath: 0 };
+  const hr = { bpm: 0, target: 0, zone: 0, max: 0, ph: 0, effort: 0, breath: 0, st: '', stT: 0, was: '', wasT: 0, react: 99 };
+  // gestos sin voz, solo cuando significan algo: tu pulso lleva un rato fuera de zona (o acaba de volver), respirar hondo
+  // en la vuelta a la calma y celebrar al acabar. La voz manda siempre: si la coach habla, su gesto pasa por delante.
+  const auto = { kind: 'talk', t: 9, dur: 0 };
+  const fire = (kind, dur) => { if (auto.t < auto.dur) return false; auto.kind = kind; auto.t = 0; auto.dur = dur; return true; };
+  const lift = { t: 9, dur: 0, ang: 150, flex: 12, open: 1, pump: 0, v: 0, next: 10, kind: 'breath' };
+  const raiseArms = (o) => { if (lift.t < lift.dur) return; Object.assign(lift, { t: 0, pump: 0, ...o }); };
+  const look = { yaw: 0, pitch: 0 };
+  // el color de la sala lo lleva el tema: el del tramo (colNow) y el del que viene (colNext), que entra por el fondo en los
+  // últimos segundos y avanza hacia ti luz a luz (front, en metros de sala); en el cambio, un estallido (burst)
+  const colNow = new THREE.Color(), colNext = new THREE.Color(); let colInit = false, colHold = 0, front = 99, tick = 0;
   const armR = { raise: 0, kind: 'count', wob: 0 };
   const bars = charU.uBars.value;
   const view = () => globalThis.__LUCIA_VIEW || null;
@@ -248,6 +258,8 @@ export async function createTheme(ctx) {
   let frameCamera = function () {
     const T = rig.target;
     const vw = view();
+    if (vw === 'pelvis') { T.position.set(0.5, 1.02, 1.7); T.lookAt.set(0, 0.98, 0); T.fov = 24; T.shift.set(0, 0); return; }     // de cerca: ingle y cadera
+    if (vw === 'neck') { T.position.set(0.3, 1.52, 1.25); T.lookAt.set(0, 1.47, 0); T.fov = 24; T.shift.set(0, 0); return; }        // de cerca: cuello y escote
     if (vw === 'side') { T.position.set(5.6, 1.15, 0.0); T.lookAt.set(0, 1.05, 0); T.fov = 24; T.shift.set(0, 0); return; }
     if (vw === 'head') { T.position.set(0.25, 1.78, 1.5); T.lookAt.set(0, 1.74, 0); T.fov = 24; T.shift.set(0, 0); return; }
     if (vw === 'front') { T.position.set(0, 1.15, 5.6); T.lookAt.set(0, 1.05, 0); T.fov = 24; T.shift.set(0, 0); return; }
@@ -310,12 +322,63 @@ export async function createTheme(ctx) {
       blinkT -= dt; if (blinkT < -0.09) blinkT = 4.2 + 3.1 * Math.abs(Math.sin(f.time * 12.9898));
       lookX = damp(lookX, 0, 2, dt);
 
+      // tu pulso frente al objetivo del tramo (hr.st: 'in' | 'high' | 'low' | …): si llevas un rato alto, te pide aflojar con
+      // la mano; si vas bajo, te anima; y cuando vuelves a la zona después de un rato fuera, te lo celebra. Con calma: un
+      // gesto como mucho cada 50 s, nunca encima de la voz ni de la cuenta atrás.
+      const stNow = globalThis.__LUCIA_ST ?? hr.st;
+      if (stNow !== hr.was) {
+        if (stNow === 'in' && (hr.was === 'high' || hr.was === 'low') && hr.wasT > 18 && hr.react > 12) { if (fire('bien', 1.9)) hr.react = 0; }
+        hr.was = stNow; hr.wasT = 0;
+      }
+      hr.wasT += dt; hr.react += dt;
+      const moving = f.status === 'running' && !f.paused && v > 3;
+      if (moving && hr.react > 50 && !voice && cd < 0.05) {
+        if (stNow === 'high' && hr.wasT > 25) { if (fire('baja', 2.8)) hr.react = 0; }
+        else if (stNow === 'low' && hr.wasT > 30) { if (fire('animo', 2.3)) hr.react = 0; }
+      }
+      // vuelta a la calma (último tramo, ya despacio): cada medio minuto respira hondo subiendo los brazos por los lados
+      lift.next -= dt;
+      if (moving && f.nextZone == null && v < 7.2 && f.segElapsed > 8 && f.segRemaining > 9 && lift.next <= 0 && !voice && cd < 0.05) {
+        raiseArms({ dur: 6.4, ang: 150, flex: 10, open: 1, kind: 'breath' }); lift.next = 26;
+      }
+      { // laboratorio: __LUCIA_FIRE = 'win' | 'breath' | 'bien' | 'baja' | 'animo' lanza el gesto una vez
+        const dbg = globalThis.__LUCIA_FIRE;
+        if (dbg) {
+          globalThis.__LUCIA_FIRE = null;
+          if (dbg === 'win') { lift.t = 9; lift.dur = 0; raiseArms({ dur: 4.6, ang: 160, flex: 14, open: 0, kind: 'win' }); }
+          else if (dbg === 'breath') { lift.t = 9; lift.dur = 0; raiseArms({ dur: 6.4, ang: 150, flex: 10, open: 1, kind: 'breath' }); }
+          else { auto.t = 9; auto.dur = 0; fire(dbg, 2.6); }
+        }
+      }
+      auto.t += dt; lift.t += dt;
+      const autoOn = auto.t < auto.dur && !voice && cd < 0.05 ? 1 : 0;
+      let lv = 0;
+      if (lift.t < lift.dur) {
+        const u = lift.t / lift.dur;
+        lv = lift.kind === 'win' ? smoothstep(0, 0.13, u) * (1 - smoothstep(0.80, 1, u)) : smoothstep(0, 0.42, u) * (1 - smoothstep(0.55, 1, u));
+        lift.pump = lift.kind === 'win' ? Math.max(0, Math.sin((u - 0.13) * lift.dur * 7.5)) * (u > 0.13 && u < 0.8 ? 1 : 0) : 0;
+      }
+      lift.v = lv;
+
       // gesto: en la cuenta atrás manda el brazo arriba; hablando, el gesto de lo que dice (subimos, bajamos, muy bien…)
-      const gOn = voice && (f.time - voiceT0) > 0.12 && (f.time - voiceT0) < voice.dur - 0.15 ? 1 : 0;
+      const vOn = voice && (f.time - voiceT0) > 0.12 && (f.time - voiceT0) < voice.dur - 0.15 ? 1 : 0;
+      const gOn = vOn || autoOn ? 1 : 0;
+      const kindNow = voice ? gKind : autoOn ? auto.kind : gest.kind;
       gW = damp(gW, gOn, gOn ? 7 : 4.5, dt); gPh += dt * (4 + 6 * level);
       if (cd > gW) { armR.kind = 'count'; armR.raise = cd * 0.92; armR.wob = 0; }
-      else { armR.kind = gKind; armR.raise = gW * 0.95; armR.wob = Math.sin(gPh) * (0.4 + level); }
-      gest.kind = gKind; gest.w = gKind === 'talk' ? 0 : gW * (1 - cd); gest.t = voice ? f.time - voiceT0 : gest.t + dt;
+      else { armR.kind = kindNow; armR.raise = gW * 0.95; armR.wob = Math.sin(gPh) * (0.4 + level); }
+      gest.kind = kindNow; gest.w = kindNow === 'talk' ? 0 : gW * (1 - cd) * (1 - lv); gest.t = voice ? f.time - voiceT0 : autoOn ? auto.t : gest.t + dt;
+
+      // te mira: con «Sigue tu cabeza», gira el cuello hacia donde estás (y los «ojos» de la máscara van un poco más allá);
+      // sin él, apenas un vaivén lento para que no parezca una estatua
+      {
+        const hw = f.reducedMotion ? 0 : 1;
+        const lx = globalThis.__LUCIA_LOOK != null ? Number(globalThis.__LUCIA_LOOK) || 0 : clamp((f.head?.x || 0) / 0.10, -1, 1) * hw;
+        const ly = clamp((f.head?.y || 0) / 0.08, -1, 1) * hw;
+        look.yaw = damp(look.yaw, lx * 16 + 1.6 * Math.sin(f.time * 0.31) * hw, 4, dt);
+        look.pitch = damp(look.pitch, ly * 7 + 0.8 * Math.sin(f.time * 0.23 + 1.3) * hw, 4, dt);
+        charU.uLook.value.set(clamp(look.yaw / 16, -1, 1), clamp(look.pitch / 7, -1, 1));
+      }
       charU.uLevel.value = level;
       // pulso: fase del latido, color de la zona y esfuerzo (sin sensor: el esfuerzo se estima de la velocidad)
       hr.bpm = hr.target > 0 ? damp(hr.bpm || hr.target, hr.target, 1.2, dt) : 0;
@@ -328,7 +391,10 @@ export async function createTheme(ctx) {
       charU.uBpm.value = Math.round(hr.bpm); charU.uHrPh.value = hr.ph % 64; charU.uBeatP.value = f.reducedMotion ? 0 : beatP;
       charU.uEffort.value = hr.effort; charU.uBreath.value = hr.breath % 64;
       if (hr.zone > 0) charU.uHrCol.value.lerp(HRC[Math.min(5, hr.zone)], 1 - Math.exp(-dt * 2)); else charU.uHrCol.value.copy(zone);
-      body.update({ v, phase, dt, gest, raise: cd, level, effort: hr.effort, breath: hr.breath, nod: nod * 0.6, bounce: globalThis.__LUCIA_BOUNCE ?? 0.6, upright: globalThis.__LUCIA_UP ?? 1 });
+      body.update({
+        v, phase, dt, gest, raise: cd * (1 - lv), level, effort: hr.effort, breath: hr.breath, nod: nod * 0.6, bounce: globalThis.__LUCIA_BOUNCE ?? 0.6, upright: globalThis.__LUCIA_UP ?? 1,
+        lookYaw: look.yaw, lookPitch: look.pitch, lift: lv, liftAng: lift.ang + 5 * lift.pump, liftFlex: lift.flex + 16 * lift.pump, liftOpen: lift.open,
+      });
       actor.updateMatrixWorld(true); invActor.copy(actor.matrixWorld).invert();
 
       // cámara viva: se mece despacio a los lados y se acerca cuando el tramo aprieta (nada brusco)
@@ -346,17 +412,34 @@ export async function createTheme(ctx) {
           camB.p.z - 0.42 * push * k - 0.65 * zin + 0.45 * zout);
         rig.target.lookAt.set(camB.l.x + sw * 0.012 * k, camB.l.y + 0.02 * push * k + 0.07 * zin, camB.l.z);
       }
-      zone.copy(f.accent);
+      // color: en marcha sigue al del tramo; al cambiar ya se ha puesto el nuevo (el del núcleo tarda 1,5 s en llegar)
+      if (!colInit) { colNow.copy(f.accent); colInit = true; }
+      colHold = Math.max(0, colHold - dt);
+      if (colHold <= 0) colNow.lerp(f.accent, 1 - Math.exp(-dt * 3));
+      const ttn = Number.isFinite(f.timeToNext) ? f.timeToNext : 99, span = Math.min(14, Math.max(3, (f.segDuration || 60) * 0.5));
+      if (f.nextZone != null && f.nextAccent && ttn < span + 1) {
+        colNext.copy(f.nextAccent);
+        const pr = clamp01(1 - ttn / span);
+        front = 31 - 30.5 * pr;                                   // del fondo (31 m) hasta ti (0,5 m) justo en el cambio
+      } else front = 99;
+      tick = Math.max(0, tick - dt * 2.2);
+      const burst = f.reducedMotion ? 0 : gateFlash * gateFlash;
+      // Lucía y los reflejos de la sala toman el color nuevo cuando el frente llega a su altura
+      zone.copy(colNow).lerp(colNext, front < 90 ? smoothstep(front + 3, front - 3, 1.0) : 0);
       charU.uTime.value = f.time;
       charU.uTalk.value = talk;
       charU.uDigit.value = cdN; charU.uDigitK.value = smoothstep(0.35, 0.9, cd);
       charU.uBlink.value = blinkT < 0 ? 1 : 0;
-      charU.uGlow.value = 1.5 + 1.0 * gateFlash + 0.25 * (f.reducedMotion ? 0 : f.spectrum.bass);
-      room?.update(f, { v, phase, P, feet: body.feetIn(invActor), gateFlash, actor });
+      charU.uGlow.value = 1.5 + 1.0 * gateFlash + 1.6 * burst + 0.5 * (f.reducedMotion ? 0 : tick) + 0.25 * (f.reducedMotion ? 0 : f.spectrum.bass);
+      room?.update(f, { v, phase, P, feet: body.feetIn(invActor), gateFlash, actor, colNow, colNext, front, frontW: 3.2, burst, tick: f.reducedMotion ? 0 : tick });
     },
     event(type, data) {
-      if (type === 'countdown') { cdN = clamp(Math.round(data?.n ?? 3), 1, 3); cdHold = 1.15; }
-      else if (type === 'gate') { gateFlash = 1; cdHold = 0; post.pulse(0.05, 1.2); }
+      if (type === 'countdown') { cdN = clamp(Math.round(data?.n ?? 3), 1, 3); cdHold = 1.15; tick = 1; }   // cada número, un pulso de luz
+      else if (type === 'gate') {
+        // cambio de tramo: la sala ya es del color nuevo y estalla (un destello que se apaga en ~0,7 s; nada de parpadeos)
+        gateFlash = 1; cdHold = 0; post.pulse(0.09, 1.5);
+        if (front < 90) { colNow.copy(colNext); colHold = 2.2; front = 99; }
+      }
       else if (type === 'voice') {
         // { level } puntual, o { dur, env (Uint8Array/array 0..255 o 0..1), rate (muestras/s) } de un clip que empieza ahora
         // del reproductor llega { clips, text } (lo que empieza a decir la coach); la envolvente sale de voz.json
@@ -377,15 +460,15 @@ export async function createTheme(ctx) {
         // dos remitentes: el marcador de Lucía ({ bpm, zone, hrMax }) y el pulso grande del HUD ({ bpm, min, max } = franja
         // objetivo). Del segundo solo vale la cifra: su `max` no es tu pulso máximo y no trae zona.
         hr.target = Number(data?.bpm) || 0;
-        if (data && 'zone' in data) { hr.zone = Number(data.zone) || 0; hr.max = Number(data.hrMax ?? data.max) || hr.max; }
+        if (data && 'zone' in data) { hr.zone = Number(data.zone) || 0; hr.max = Number(data.hrMax ?? data.max) || hr.max; hr.st = typeof data.st === 'string' ? data.st : ''; }
       }
       else if (type === 'head') { headFn = typeof data?.pose === 'function' ? data.pose : null; }
-      else if (type === 'seek') { voice = null; cdHold = 0; }
-      else if (type === 'finish') post.pulse(0.06, 2.5);
+      else if (type === 'seek') { voice = null; cdHold = 0; auto.t = 9; lift.t = 9; lift.next = 10; colInit = false; colHold = 0; front = 99; }
+      else if (type === 'finish') { post.pulse(0.06, 2.5); lift.t = 9; lift.dur = 0; raiseArms({ dur: 4.6, ang: 160, flex: 14, open: 0, kind: 'win' }); }   // ¡hecho!: los dos puños arriba
       room?.event?.(type, data);
     },
     dispose() { room?.dispose?.(); },
-    _time: 0, _debug: { get v() { return v; }, get phase() { return phase; }, P, out, charU },
+    _time: 0, _debug: { get v() { return v; }, get phase() { return phase; }, get body() { return body; }, P, out, charU },
   };
   const upd = inst.update;
   inst.update = (f) => { inst._time = f.time; upd(f); };

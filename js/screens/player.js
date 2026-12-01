@@ -1954,6 +1954,37 @@ export function mount(el, { params = {}, query = {} } = {}) {
     try { head?.stop(); } catch { /* nada */ }
   }
 
+  /**
+   * Fluidez del escenario, para el diagnóstico (Perfil › Acerca de › Diagnóstico › Copiar). Cada 3 s con la clase en marcha
+   * se lee lo que mide el núcleo 3D (imágenes por segundo reales y peldaño de calidad) y al acabar queda UNA línea:
+   * mundo, media, mínimo, qué parte de la clase fue por debajo de 45, calidad final y cuántas veces cambió. Solo en
+   * este dispositivo; no pinta nada en la clase ni toca el audio.
+   */
+  function sceneFpsSample(s) {
+    if (!scene || !s || s.status !== 'running') return;
+    const now = Date.now();
+    const st = cache.fpsSt || (cache.fpsSt = { at: 0, n: 0, sum: 0, min: 999, low: 0, q: '', changes: 0, dpr: 0, theme: '' });
+    if (now - st.at < 3000) return;
+    st.at = now;
+    const i = scene.getInfo?.();
+    const fps = Number(i?.fps) || 0;
+    if (!(fps > 0)) return;
+    st.n++; st.sum += fps;
+    if (fps < st.min) st.min = fps;
+    if (fps < 45) st.low++;
+    if (i.quality && i.quality !== st.q) { if (st.q) st.changes++; st.q = i.quality; }
+    st.dpr = Number(i.dpr) || 0; st.theme = i.theme || '';
+  }
+  function sceneFpsReport() {
+    const st = cache.fpsSt;
+    if (!st || st.n < 5 || st.done) return;
+    st.done = true;
+    diagMark('escena', {
+      mundo: st.theme || '?', fps: Math.round(st.sum / st.n), min: Math.round(st.min), bajo45: `${Math.round((st.low / st.n) * 100)}%`,
+      calidad: st.q || '?', cambios: st.changes, dpr: st.dpr,
+    });
+  }
+
   /** Pose filtrada de tu cabeza para quien la quiera además del núcleo (Lucía: te acercas ⇒ la cámara se acerca). */
   function headPoseNow(ms) {
     return head ? head.pose(ms) : null;
@@ -3049,6 +3080,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     lastUiTick = Date.now();
     // Un fallo de la UI nunca deja mudos al coach ni al DJ (cada parte va aislada)
     try { update(s); } catch (err) { reportOnce(err); }
+    try { sceneFpsSample(s); } catch { /* el diagnóstico nunca molesta a la clase */ }
     if (s.status === 'running' && !suppressCoach) {
       try { coachTick(s); } catch (err) { reportOnce(err); }
       try { calmCap(s); } catch (err) { reportOnce(err); }
@@ -5148,6 +5180,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     finishedHandled = true;
     diagMark('clase.fin', { activa_s: s?.activeSec || 0, total_s: s?.totalElapsed || 0 });
     try { rrHide(); } catch { /* sin mapa */ }
+    sceneFpsReport();
     diagWatch('fin de clase');
     closeSound();
     clearInterval(snapTimer);
@@ -5351,6 +5384,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   function cleanup() {
     if (disposed) return;
+    try { sceneFpsReport(); } catch { /* nada */ }      // si sales a medias, la línea de fluidez queda igual
     persist();
     closeSound();
     flushSound();

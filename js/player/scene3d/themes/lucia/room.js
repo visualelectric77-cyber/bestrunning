@@ -24,14 +24,19 @@ uniform vec3 uCamS;                  // la cámara en los ejes de la sala (Z arr
 uniform vec4 uBlade[${NBL}];         // x, y, z0, z1
 uniform vec2 uBladeK[${NBL}];        // radiancia, semiancho
 uniform vec4 uFoot[2];               // x, y, altura sobre la banda, –
-uniform float uScroll, uBeltZ, uGate, uSpeedK, uBeat, uGateY;
+uniform vec3 uZoneA, uNext;          // color del tramo y del que viene
+uniform float uFront, uFrontW;       // hasta dónde ha llegado el color nuevo (y de la sala; viene del fondo) y lo ancho del paso
+uniform float uBurst, uTick;         // estallido del cambio de tramo (1 → 0) y pulso de cada número de la cuenta atrás
+uniform float uScroll, uBeltZ, uGate, uSpeedK, uBeat, uGateY, uHot, uChase;   // uHot: cuánto aprieta el tramo (0..1); uChase: ola de luz con la música
 uniform vec4 uBelt;                  // semiancho, y mínima, y máxima, –
 varying vec3 vP, vW, vN, vLit;
 varying float vMat;
 ENV_CHUNK
+vec3 zoneAt(float y) { return mix(uZoneA, uNext, smoothstep(uFront - uFrontW, uFront + uFrontW, y)); }
 void main() {
   int m = int(vMat + 0.5);
-  vec3 light = (vec3(vLit.r * 0.55) + uZone * vLit.g) * 0.42;
+  vec3 zc = zoneAt(vP.y);
+  vec3 light = (vec3(vLit.r * 0.55) + zc * vLit.g) * 0.42 * (1.0 + 1.6 * uBurst);
   vec3 N = normalize(vN);
   vec3 V = normalize(cameraPosition - vW);
   float nv = clamp(dot(N, V), 0.0, 1.0);
@@ -53,7 +58,8 @@ void main() {
         float sg = uBladeK[i].y + 0.022 * t;             // el reflejo se abre con la distancia (suelo satinado)
         float gx = exp(-d * d / (2.0 * sg * sg)) * min(1.0, uBladeK[i].y * 1.6 / sg);
         float gz = exp(-dz * dz / (2.0 * sg * sg * 9.0));
-        refl += uZone * (uBladeK[i].x * gx * gz);
+        float ch = fract(b.y * 0.045 + uChase) - 0.5;
+        refl += mix(zoneAt(b.y), vec3(1.0), 0.6 * uBurst) * (uBladeK[i].x * gx * gz) * (1.0 + uBeat * (0.16 + 0.5 * uHot) + 0.8 * uHot * exp(-ch * ch / 0.012) + 2.4 * uBurst + 0.5 * uTick);
       }
     }
     float F = 0.045 + 0.955 * fres;
@@ -82,10 +88,16 @@ void main() {
     float fw = fwidth(vP.y) / 0.47;
     float dash = (1.0 - smoothstep(0.014, 0.014 + fw, abs(fy - 0.5))) * (1.0 - smoothstep(0.075, 0.085, abs(vP.x)));
     float side = (1.0 - smoothstep(0.004, 0.008, abs(abs(vP.x) - (uBelt.x - 0.035))));
-    col += uZone * (dash * (0.55 + 0.5 * uGate) + side * 0.10) * inY * (1.0 - sh * 0.8) * uSpeedK;
+    col += zc * (dash * (0.55 + 0.5 * uGate) + side * 0.10) * inY * (1.0 - sh * 0.8) * uSpeedK;
     col += envCol(reflect(-V, N), 0.5) * (0.02 + 0.5 * fres) * 0.12 * (1.0 - sh);
   } else if (m == 4) {                                   // luz de zona (hojas, filos, pantallas)
-    col = uZone * min(vLit.b, 26.0) * 0.095 * (1.0 + 0.16 * uBeat + 1.5 * exp(-(vP.y - uGateY) * (vP.y - uGateY) / 12.0));
+    // con la música: todas laten con el bombo y, en los tramos fuertes, una ola de luz viene del fondo hacia ti
+    float ch = fract(vP.y * 0.045 + uChase) - 0.5;
+    float em = min(vLit.b, 26.0) * 0.095;
+    col = zc * em * (1.0 + uBeat * (0.16 + 0.5 * uHot) + 0.8 * uHot * exp(-ch * ch / 0.012) + 0.7 * uTick + 1.5 * exp(-(vP.y - uGateY) * (vP.y - uGateY) / 12.0));
+    // el frente del color nuevo brilla un poco más mientras pasa por cada luz; y en el cambio, todas al blanco un instante
+    float edge = 1.0 - abs(smoothstep(uFront - uFrontW, uFront + uFrontW, vP.y) * 2.0 - 1.0);
+    col += uNext * em * 0.9 * edge + mix(zc, vec3(1.0), 0.7) * em * 3.2 * uBurst;
     if (vP.z < 0.02 && abs(vP.x) > 0.9) {                // líneas del suelo: trazos que pasan a la velocidad de la cinta
       float d = fract((vP.y - uScroll * 1.0) / 1.88);
       col *= 0.35 + 2.2 * smoothstep(0.0, 0.08, d) * (1.0 - smoothstep(0.30, 0.42, d)) * uSpeedK;
@@ -136,7 +148,8 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
     uKLit: { value: meta.kLit }, uKEnv: { value: meta.kEnv }, uCamS: { value: new THREE.Vector3() },
     uBlade: { value: blades.slice(0, NBL) }, uBladeK: { value: bladeK.slice(0, NBL) },
     uFoot: { value: [new THREE.Vector4(0, 0, 1, 0), new THREE.Vector4(0, 0, 1, 0)] },
-    uScroll: { value: 0 }, uBeltZ: { value: bl.z }, uGate: { value: 0 }, uSpeedK: { value: 1 }, uBeat: { value: 0 }, uGateY: { value: -99 },
+    uScroll: { value: 0 }, uBeltZ: { value: bl.z }, uGate: { value: 0 }, uSpeedK: { value: 1 }, uBeat: { value: 0 }, uGateY: { value: -99 }, uHot: { value: 0 }, uChase: { value: 0 },
+    uZoneA: { value: new THREE.Color(1, 1, 1) }, uNext: { value: new THREE.Color(1, 1, 1) }, uFront: { value: 99 }, uFrontW: { value: 3 }, uBurst: { value: 0 }, uTick: { value: 0 },
     uBelt: { value: new THREE.Vector4(bl.w / 2, bl.yc - bl.l / 2, bl.yc + bl.l / 2, 0) },
   };
   const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
@@ -154,16 +167,18 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
   const hg = new THREE.BufferGeometry();
   hg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(hp), 3));
   hg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(hu), 2)); hg.setIndex(hi);
-  const HU = { uZone: envU.uZone, uK: { value: 0.05 }, uGateY: U.uGateY };
+  const HU = { uZoneA: U.uZoneA, uNext: U.uNext, uFront: U.uFront, uFrontW: U.uFrontW, uK: { value: 0.05 }, uGateY: U.uGateY };
   const haze = new THREE.Mesh(hg, new THREE.ShaderMaterial({
     uniforms: HU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     vertexShader: 'varying vec2 vUv; varying float vY; void main() { vUv = uv; vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform vec3 uZone; uniform float uK, uGateY; varying vec2 vUv; varying float vY;
+    fragmentShader: `uniform vec3 uZoneA, uNext; uniform float uK, uGateY, uFront, uFrontW; varying vec2 vUv; varying float vY;
       void main() { float x = vUv.x * 2.0 - 1.0; float g = exp(-x * x * 7.0) * smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
         float sweep = 1.0 + 1.2 * exp(-(vY - uGateY) * (vY - uGateY) / 12.0);
-        gl_FragColor = vec4(uZone * g * uK * sweep, 1.0); ${ctx.shaders.OUTPUT} }`,
+        vec3 zc = mix(uZoneA, uNext, smoothstep(uFront - uFrontW, uFront + uFrontW, vY));
+        gl_FragColor = vec4(zc * g * uK * sweep, 1.0); ${ctx.shaders.OUTPUT} }`,
   }));
   haze.frustumCulled = false; haze.renderOrder = 5; stage.add(haze);
+  let hot = 0, chase = 0;
   const inv = new THREE.Matrix4();
   let scroll = 0;
   return {
@@ -177,8 +192,17 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
       U.uGate.value = s.gateFlash;
       U.uBeat.value = f.reducedMotion ? 0 : f.beat;
       U.uGateY.value = s.gateFlash > 0.01 ? (1 - s.gateFlash) * 30 - 3 : -99;
-      HU.uK.value = 0.05 * (1 + 0.15 * U.uBeat.value);
       U.uSpeedK.value = Math.min(1, 0.35 + s.v / 6);
+      // música y tramo: cuánto aprieta (por zona), el bombo y la ola (una pasada cada dos tiempos)
+      const hz = f.zone === 'sprint' ? 1 : f.zone === 'fast' ? 0.75 : f.zone === 'run' ? 0.3 : 0;
+      hot += (((f.reducedMotion || f.status !== 'running') ? 0 : hz) - hot) * (1 - Math.exp(-f.dt * 1.2));
+      chase = (chase + f.dt * (Math.max(90, Math.min(190, f.bpm || 120)) / 120)) % 1;
+      U.uHot.value = hot; U.uChase.value = chase;
+      HU.uK.value = 0.05 * (1 + U.uBeat.value * (0.15 + 0.35 * hot));
+      // el tramo que viene: su color entra por el fondo y avanza hacia ti luz a luz; en el cambio, el estallido
+      U.uZoneA.value.copy(s.colNow); U.uNext.value.copy(s.colNext); U.uFront.value = s.front; U.uFrontW.value = s.frontW;
+      U.uBurst.value = s.burst; U.uTick.value = s.tick;
+      HU.uK.value *= 1 + 5 * s.burst + 0.6 * s.tick;
     },
     dispose() { envTex.dispose(); },
   };

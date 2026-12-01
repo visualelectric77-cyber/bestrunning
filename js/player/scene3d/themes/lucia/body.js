@@ -32,6 +32,7 @@ uniform float uGlow, uTime, uTalk, uDigit, uDigitK, uBlink, uLevel, uBpm, uHrPh,
 uniform vec3 uHrCol;
 uniform float uBars[${BARS}];
 uniform vec3 uVozCol;
+uniform vec2 uLook;                  // hacia dónde mira (−1..1): lo de la máscara se desplaza un poco, como unos ojos
 varying vec3 vN, vW;
 varying vec4 vF;
 varying vec3 vUvM;
@@ -143,7 +144,7 @@ void main() {
     col = min(envCol(R, 0.2) * (f0 + (1.0 - f0) * fres) * 1.1, vec3(1.0));
   } else {                                        // máscara: vidrio negro; dentro, las ondas de la voz
     vec3 glass = envCol(R, 0.04) * (0.05 + 0.95 * fres) + envCol(R, 0.4) * 0.02;
-    vec2 p = vec2(vUvM.x * 2.0 - 1.0, vUvM.y * 2.0 - 1.0);
+    vec2 p = vec2(vUvM.x * 2.0 - 1.0, vUvM.y * 2.0 - 1.0) - uLook * vec2(0.16, 0.10);
     float cy = 0.22, scr = 0.0;
     float quiet = (1.0 - uTalk) * (1.0 - uDigitK);
     // en silencio: una línea fina que respira (y «parpadea»)
@@ -348,7 +349,8 @@ export async function createBody(ctx, { base, ENV, U }) {
   const D2R = Math.PI / 180, mix = (a, b, t) => a + (b - a) * t;
   /**
    * o = { k (0..1 cuánto mandan sobre el clip), phase, v (km/h), run (0 caminar … 1 correr), gl / gr (0..1: ese brazo
-   * está haciendo un gesto y deja de bracear) }
+   * está haciendo un gesto y deja de bracear), lift (0..1: los dos brazos suben por los lados hasta liftAng grados
+   * desde abajo — respirar hondo en la vuelta a la calma, celebrar al acabar —), liftFlex (codo, grados) }
    */
   function arms(o) {
     if (o.k <= 0.001) return;
@@ -358,25 +360,27 @@ export async function createBody(ctx, { base, ENV, U }) {
     const f0 = mix(14, 86 - 3 * u, run), fA = mix(9, 10 + 9 * u, run), f2 = mix(0, 3, run);
     const abd = mix(9, 8 + 2 * u, run), yaw0 = mix(3, 5 - u, run), yawA = mix(2, 3, run);   // poca mano hacia dentro: el marcador del pecho no se tapa
     // al caminar la mano va suelta (los dedos de la pose de reposo); al correr, el puño flojo del clip
-    const open = o.k * (1 - run);
+    const open = o.k * Math.max(1 - run, (o.lift || 0) * (o.liftOpen ?? 1));
     if (open > 0.01) { const M = clips.idle.mean; for (const i of FINGERS) { tq.set(M[i * 4], M[i * 4 + 1], M[i * 4 + 2], M[i * 4 + 3]); bones[i].quaternion.slerp(tq, open); } }
     for (const a of ARMS) {
-      const g = a.side > 0 ? o.gl || 0 : o.gr || 0, sw = 1 - 0.9 * Math.max(g, o.calm || 0);
+      const L = o.lift || 0;
+      const g = (a.side > 0 ? o.gl || 0 : o.gr || 0) * (1 - L), sw = (1 - 0.9 * Math.max(g, o.calm || 0)) * (1 - L);
       const ph = o.phase + (a.side > 0 ? 0 : 0.012), amp = A * (a.side > 0 ? 1 : 0.94) * sw;
       const s1 = Math.cos(tau * ph) * a.side, s2 = Math.cos(tau * (ph - 0.035)) * a.side, s3 = Math.cos(tau * (ph - 0.09)) * a.side;
       // con un gesto en marcha el brazo va a una pose de reposo (codo a noventa junto al cuerpo) y el gesto gira desde ahí
       const th = mix(th0 + amp * s1, -38, g), fl = mix(f0 + fA * s2 * sw + f2 * Math.cos(2 * tau * ph), 89, g);
-      const ab = mix(abd, 30, g), yw = mix(yaw0 + yawA * s1 * sw, 0, g);
+      let ab = mix(abd, 30, g), yw = mix(yaw0 + yawA * s1 * sw, 0, g), thA = th, flA = fl;
+      if (L > 0.001) { thA = mix(th, 6, L); flA = mix(fl, o.liftFlex ?? 12, L); ab = mix(ab, o.liftAng ?? 150, L); yw = mix(yw, 0, L); }
       rZ.setFromAxisAngle(ZA, -a.side * yw * D2R); rY.setFromAxisAngle(YA, -a.side * ab * D2R);
       rS.copy(rZ).multiply(rY);
       // brazo
-      rX.setFromAxisAngle(XA, -th * D2R); tq.copy(rS).multiply(rX).multiply(a.qu);
+      rX.setFromAxisAngle(XA, -thA * D2R); tq.copy(rS).multiply(rX).multiply(a.qu);
       parentQ(a.up, pq); tq.premultiply(pq.invert()); a.up.quaternion.slerp(tq, o.k);
       // antebrazo: mismo giro del hombro más la flexión del codo
-      rX.setFromAxisAngle(XA, -(th + fl) * D2R); tq.copy(rS).multiply(rX).multiply(a.ql);
+      rX.setFromAxisAngle(XA, -(thA + flA) * D2R); tq.copy(rS).multiply(rX).multiply(a.ql);
       parentQ(a.lo, pq); tq.premultiply(pq.invert()); a.lo.quaternion.slerp(tq, o.k);
       // mano: sigue al antebrazo con un punto de retraso (muñeca suelta)
-      rX.setFromAxisAngle(XA, -(th + fl + 5 * s3 * sw * run) * D2R); tq.copy(rS).multiply(rX).multiply(a.qh);
+      rX.setFromAxisAngle(XA, -(thA + flA + 5 * s3 * sw * run) * D2R); tq.copy(rS).multiply(rX).multiply(a.qh);
       parentQ(a.hand, pq); tq.premultiply(pq.invert()); a.hand.quaternion.slerp(tq, o.k);
     }
   }
@@ -420,7 +424,9 @@ export async function createBody(ctx, { base, ENV, U }) {
       // con un gesto en marcha, ese brazo deja de bracear para que el gesto se lea
       // (un gesto de un brazo lo lleva a su pose de reposo; uno de los dos brazos solo acorta el braceo, sin sacarlos de sitio)
       const gr = gw > 0.001 && RIGHT.has(g.kind) ? gw * 0.85 : 0, calm = gw > 0.001 && BOTH.has(g.kind) ? gw * 0.55 : 0;
-      arms({ k: w, phase: s.phase, v, run: r1, gl: 0, gr: Math.max(gr, s.raise || 0), calm });
+      const lf = s.lift || 0;
+      arms({ k: Math.max(w, lf), phase: s.phase, v, run: r1, gl: 0, gr: Math.max(gr, s.raise || 0), calm, lift: lf, liftAng: s.liftAng, liftFlex: s.liftFlex, liftOpen: s.liftOpen });
+      if (lf > 0.001) { turn('spine_03', XA, -6 * lf); turn('spine_02', XA, -3 * lf); turn('clavicle_l', YA, -7 * lf); turn('clavicle_r', YA, 7 * lf); }
     } else {
       const tuck = (s.tuck ?? 1) * (11 * wJog + 9 * wSpr + 3 * wWalk);
       if (tuck > 0.01) { turn('upperarm_l', YA, tuck); turn('upperarm_r', YA, -tuck); }
@@ -437,6 +443,9 @@ export async function createBody(ctx, { base, ENV, U }) {
     if (gw > 0.001) gesture(g.kind, gw, g.t || 0);
     // cabeceo al hablar
     if (s.nod) turn('Head', XA, s.nod);
+    // te mira: gira un poco el cuello y la cabeza hacia donde estás (grados; + = hacia su izquierda, que es tu derecha)
+    if (s.lookYaw) { turn('neck_01', ZA, s.lookYaw * 0.4); turn('Head', ZA, s.lookYaw * 0.6); }
+    if (s.lookPitch) { turn('neck_01', XA, -s.lookPitch * 0.35); turn('Head', XA, -s.lookPitch * 0.65); }
     // coleta: se echa atrás con la velocidad y se balancea a un lado y otro con cada zancada (el segundo tramo, con retraso)
     if (byName.pony_01 != null) {
       const run = w * (0.35 + 0.65 * r1), a2 = Math.PI * 2;

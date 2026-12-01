@@ -90,7 +90,7 @@ section('sin cara: se desvanece, sin saltos', () => {
 
 section('cámara de ventana', () => {
   const o = {};
-  headCamera({ x: 0.1, y: 0.05, z: 0.05, yaw: 0.2, pitch: 0.1, w: 1 }, o);
+  headCamera({ x: 0.1, y: 0.05, z: -0.05, yaw: 0.2, pitch: 0.1, w: 1 }, o);   // z = distancia a la pantalla: −5 cm = te acercas
   ok(o.dx > 0 && o.dy > 0, 'la cámara se mueve con tu cabeza');
   ok(o.dz < 0, 'te acercas ⇒ la cámara avanza');
   ok(o.yaw < 0, 'giras a tu derecha ⇒ la mirada va a la derecha');
