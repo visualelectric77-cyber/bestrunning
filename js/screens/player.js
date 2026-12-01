@@ -2000,18 +2000,26 @@ export function mount(el, { params = {}, query = {} } = {}) {
     let obj = '';
     try { const t = hrTargetForZone(seg.zone, getState().profile || {}); if (t && t.min > 0 && t.max > 0) obj = `obj. ${t.min}–${t.max}`; } catch { /* sin objetivo */ }
     const name = seg.stage > 0 ? `Escalón ${seg.stage}` : (seg.label || zoneName(seg.zone));
+    // el pulso grande del HUD de siempre ya sabe si vas en zona, alto o bajo (y lo del test VAM y la carrera): se lee tal cual
+    const shown = !!pb && !pb.hidden;
+    const pulse = shown ? {
+      st: pb.dataset.st || 'wait', text: refs.pulseSt?.textContent || '', obj: refs.pulseObj?.textContent || '',
+      b0: pb.style.getPropertyValue('--b0'), bw: pb.style.getPropertyValue('--bw'), m: pb.style.getPropertyValue('--m'), tz: pb.style.getPropertyValue('--tz'),
+    } : null;
     luciaMk.update(luciaHudModel(s, {
       title: workout.title || '', n: segs.length, elapsed: refs.elapsed?.textContent || '', remaining: refs.remaining?.textContent || '',
       total: s.totalSec || workout.totalSec || 1, zoneName: name, pace: refs.pace?.textContent || '–:––',
       incl: (refs.incline?.textContent || '').replace(/^[·\s]+/, '').trim(),
       next: nx ? { zone: nx.zone, speed: nx.speed, sec: nx.sec } : null,
       km: refs.km?.textContent || fmt.km(s.distanceKm), kcal: refs.kcal?.textContent || '0',
-      hr: bpm, hrZone: z, hrObj: obj, np: appMusic && musicOn ? (refs.npTxt?.textContent || '') : '',
+      hr: bpm, hrZone: z, hrObj: obj, np: appMusic && musicOn ? (refs.npTxt?.textContent || '') : '', pulse,
     }));
-    // tu pulso, a la escena: Lucía lo lleva en el pecho, respira y se cansa contigo (se reenvía cada pocos segundos)
+    // tu pulso, a la escena: Lucía lo lleva en el pecho, respira y se cansa contigo (se reenvía cada pocos segundos).
+    // Va con `zone` y `hrMax`: el pulso grande manda otro 'hr' { bpm, min, max } (franja objetivo) y no deben pisarse.
     cache.lxN = (cache.lxN || 0) + 1;
-    const key = `${bpm}:${z}`;
-    if (cache.lxHr !== key || cache.lxN % 12 === 0) { cache.lxHr = key; sceneEvent('hr', { bpm, zone: z, max: Number(getState().profile?.hrMax) || 0 }); }
+    const st = pulse && bpm > 0 ? pulse.st : '';
+    const key = `${bpm}:${z}:${st}`;
+    if (cache.lxHr !== key || cache.lxN % 12 === 0) { cache.lxHr = key; sceneEvent('hr', { bpm, zone: z, hrMax: Number(getState().profile?.hrMax) || 0, st }); }
   }
   /** ¿Lleva el marcador del box? (con vídeo de YouTube o sin 3D no hay mundo: el marcador de siempre). */
   function boxHudOn() {

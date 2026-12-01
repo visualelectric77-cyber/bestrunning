@@ -364,7 +364,12 @@ export async function createTheme(ctx) {
             : /^(hard|last30|last10|now_sprint|now_fast|now_run|resume)/.test(id) ? 'animo' : /^(good|halfseg|finish)/.test(id) ? 'bien'
             : /^hydration/.test(id) ? 'agua' : /^(now_jog|now_walk|now_cooldown|cooldownstart)/.test(id) ? 'calma' : /^checkin/.test(id) ? 'duda' : 'talk';
         } else if (data && data.stop) voice = null;
-      } else if (type === 'hr') { hr.target = Number(data?.bpm) || 0; hr.zone = Number(data?.zone) || 0; hr.max = Number(data?.max) || hr.max; }
+      } else if (type === 'hr') {
+        // dos remitentes: el marcador de Lucía ({ bpm, zone, hrMax }) y el pulso grande del HUD ({ bpm, min, max } = franja
+        // objetivo). Del segundo solo vale la cifra: su `max` no es tu pulso máximo y no trae zona.
+        hr.target = Number(data?.bpm) || 0;
+        if (data && 'zone' in data) { hr.zone = Number(data.zone) || 0; hr.max = Number(data.hrMax ?? data.max) || hr.max; }
+      }
       else if (type === 'seek') { voice = null; cdHold = 0; }
       else if (type === 'finish') post.pulse(0.06, 2.5);
       room?.event?.(type, data);

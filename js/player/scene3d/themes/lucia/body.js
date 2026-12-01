@@ -164,6 +164,7 @@ void main() {
   OUTPUT_CHUNK
 }`;
 
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const sstep = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export async function createBody(ctx, { base, ENV, U }) {
@@ -236,8 +237,9 @@ export async function createBody(ctx, { base, ENV, U }) {
   const Q = new Float32Array(NB * 4), PV = new Float32Array(3), TQ = new Float32Array(NB * 4);
   const iPel = byName.pelvis;
   /** Suma en Q/PV la pose del clip en la fase ph (0..1) con peso wgt (la primera llamada de cada fotograma pone a cero). */
-  function add(clip, ph, wgt, first, bounce = 1, amp = 1) {
+  function add(clip, ph, wgt, first, bounce = 1, amp = 1, ampT = amp) {
     const c = clips[clip]; if (!c || wgt <= 0.0001) return;
+    ph += c.psi;                                      // fase común: 0 = pie izquierdo lo más atrás (cada clip empieza donde quiere)
     const x = (ph - Math.floor(ph)) * c.frames; const i0 = Math.floor(x) % c.frames, i1 = (i0 + 1) % c.frames, t = x - Math.floor(x);
     const a = i0 * NB * 4, b = i1 * NB * 4, q = c.q;
     for (let k = 0; k < NB; k++) {
@@ -246,8 +248,9 @@ export async function createBody(ctx, { base, ENV, U }) {
       let x1 = q[b + o], y1 = q[b + o + 1], z1 = q[b + o + 2], w1 = q[b + o + 3];
       if (x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1 < 0) { x1 = -x1; y1 = -y1; z1 = -z1; w1 = -w1; }
       let qx = x0 + (x1 - x0) * t, qy = y0 + (y1 - y0) * t, qz = z0 + (z1 - z0) * t, qw = w0 + (w1 - w0) * t;
-      if (amp < 0.999) {                              // amplitud: hacia la pose media del clip (zancada y braceo más cortos)
-        const M = c.mean; let mx = M[o], my = M[o + 1], mz2 = M[o + 2], mw = M[o + 3];
+      const am = TORSO[k] ? ampT : amp;
+      if (am < 0.999) {                               // amplitud: hacia la pose media del clip (zancada más corta, tronco quieto)
+        const amp = am, M = c.mean; let mx = M[o], my = M[o + 1], mz2 = M[o + 2], mw = M[o + 3];
         if (mx * qx + my * qy + mz2 * qz + mw * qw < 0) { mx = -mx; my = -my; mz2 = -mz2; mw = -mw; }
         qx = mx + (qx - mx) * amp; qy = my + (qy - my) * amp; qz = mz2 + (qz - mz2) * amp; qw = mw + (qw - mw) * amp;
       }
@@ -276,13 +279,102 @@ export async function createBody(ctx, { base, ENV, U }) {
   const ARM_R = chain('clavicle_r'), ARM_L = chain('clavicle_l'), HEADC = [byName.neck_01, byName.Head];
   const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), ax = new THREE.Vector3();
   const qp = new THREE.Quaternion(), qd = new THREE.Quaternion(), XA = new THREE.Vector3(1, 0, 0), YA = new THREE.Vector3(0, 1, 0), ZA = new THREE.Vector3(0, 0, 1);
+  /** Giro acumulado de los padres de un hueso (espacio del esqueleto), en `out`. Sin reservar memoria. */
+  function parentQ(b, out) {
+    out.identity(); let p = b.parent;
+    while (p && p.isBone) { out.premultiply(p.quaternion); p = p.parent; }
+    return out;
+  }
   /** Gira un hueso alrededor de un eje del ESQUELETO (X = lateral, Z = vertical), no del suyo: L' = P⁻¹ · D · P · L. */
   function turn(name, axis, deg) {
     const b = bones[byName[name]]; if (!b || !deg) return;
-    qp.identity(); const up = []; let p = b.parent; while (p && p.isBone) { up.push(p.quaternion); p = p.parent; }
-    for (let i = up.length - 1; i >= 0; i--) qp.multiply(up[i]);
+    parentQ(b, qp);
     qd.setFromAxisAngle(axis, (deg * Math.PI) / 180);
     qa.copy(qp).invert().multiply(qd).multiply(qp).multiply(b.quaternion); b.quaternion.copy(qa);
+  }
+
+  // ── tronco: columna, cuello, cabeza y clavículas (su vaivén se recorta aparte: las carreras de la biblioteca giran
+  //    el pecho ±40° por zancada, de videojuego; una corredora de verdad lo gira unos 8–10°)
+  const TORSO = new Uint8Array(NB);
+  for (const nm of ['spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'clavicle_l', 'clavicle_r']) if (byName[nm] != null) TORSO[byName[nm]] = 1;
+
+  // ── cinemática directa de una pose suelta (cuaterniones locales en un Float32Array), para medir los clips al cargar
+  const parentOf = head.bones.map((b) => b.parent);
+  const fkQ = new THREE.Quaternion(), fkP = new THREE.Vector3(), fkL = new THREE.Quaternion(), fkV = new THREE.Vector3();
+  function fkOf(arr, base, idx, outQ, outP) {
+    const chainUp = []; for (let i = idx; i >= 0; i = parentOf[i]) chainUp.push(i);
+    fkQ.identity(); fkP.set(0, 0, 0);
+    for (let n = chainUp.length - 1; n >= 0; n--) {
+      const i = chainUp[n], o = base + i * 4;
+      fkV.copy(bones[i].position).applyQuaternion(fkQ); fkP.add(fkV);
+      fkL.set(arr[o], arr[o + 1], arr[o + 2], arr[o + 3]).normalize(); fkQ.multiply(fkL);
+    }
+    if (outQ) outQ.copy(fkQ); if (outP) outP.copy(fkP);
+  }
+  // fase de cada clip de marcha: en qué punto del ciclo va el pie izquierdo lo más atrás (primer armónico de la
+  // separación de los pies). Los tres clips empiezan en puntos distintos; sin esto, al mezclarlos van descompasados.
+  {
+    const pl = new THREE.Vector3(), pr = new THREE.Vector3();
+    for (const k of Object.keys(clips)) {
+      const c = clips[k]; let cc = 0, ss = 0;
+      for (let f = 0; f < c.frames; f++) {
+        fkOf(c.q, f * NB * 4, byName.foot_l, null, pl); fkOf(c.q, f * NB * 4, byName.foot_r, null, pr);
+        const g = pl.y - pr.y, a = (f / c.frames) * Math.PI * 2; cc += g * Math.cos(a); ss += g * Math.sin(a);
+      }
+      c.gap = (2 * Math.hypot(cc, ss)) / c.frames;
+      c.psi = c.gap > 0.05 ? Math.atan2(ss, cc) / (Math.PI * 2) : 0;
+    }
+  }
+
+  // ── brazos de corredora, calculados (no los del clip, que lleva los codos abiertos y los puños por delante):
+  //    el brazo cuelga del hombro y va y viene en el plano de la marcha, contrario a la pierna de su lado; el codo se
+  //    cierra al subir la mano hacia el pecho y se abre al pasar por la cadera. Referencia: brazo recto hacia abajo.
+  const DOWN = new THREE.Vector3(0, 0, -1);
+  const ARMS = ['l', 'r'].map((sd) => {
+    const iu = byName['upperarm_' + sd], il = byName['lowerarm_' + sd], ih = byName['hand_' + sd];
+    const M = clips.walk.mean, qu = new THREE.Quaternion(), ql = new THREE.Quaternion(), qh = new THREE.Quaternion();
+    const pu = new THREE.Vector3(), pe = new THREE.Vector3(), pw = new THREE.Vector3(), c = new THREE.Quaternion();
+    fkOf(M, 0, iu, qu, pu); fkOf(M, 0, il, ql, pe); fkOf(M, 0, ih, qh, pw);
+    c.setFromUnitVectors(pe.clone().sub(pu).normalize(), DOWN); qu.premultiply(c);
+    c.setFromUnitVectors(pw.clone().sub(pe).normalize(), DOWN); ql.premultiply(c); qh.premultiply(c);
+    return { side: sd === 'l' ? 1 : -1, up: bones[iu], lo: bones[il], hand: bones[ih], qu, ql, qh };
+  });
+  const FINGERS = [...chain('hand_l'), ...chain('hand_r')].filter((i) => i !== byName.hand_l && i !== byName.hand_r);
+  const rX = new THREE.Quaternion(), rY = new THREE.Quaternion(), rZ = new THREE.Quaternion(), rS = new THREE.Quaternion(), tq = new THREE.Quaternion(), pq = new THREE.Quaternion();
+  const D2R = Math.PI / 180, mix = (a, b, t) => a + (b - a) * t;
+  /**
+   * o = { k (0..1 cuánto mandan sobre el clip), phase, v (km/h), run (0 caminar … 1 correr), gl / gr (0..1: ese brazo
+   * está haciendo un gesto y deja de bracear) }
+   */
+  function arms(o) {
+    if (o.k <= 0.001) return;
+    const u = sstep(7.0, 16.0, o.v), run = o.run, tau = Math.PI * 2;
+    // caminar: péndulo casi recto · correr: codo a noventa, mano de la cadera al pecho
+    const th0 = mix(-8, -22 + 5 * u, run), A = mix(clamp(10 + 3.2 * (o.v - 3), 9, 22), 21 + 21 * u, run);
+    const f0 = mix(14, 86 - 3 * u, run), fA = mix(9, 10 + 9 * u, run), f2 = mix(0, 3, run);
+    const abd = mix(9, 8 + 2 * u, run), yaw0 = mix(3, 5 - u, run), yawA = mix(2, 3, run);   // poca mano hacia dentro: el marcador del pecho no se tapa
+    // al caminar la mano va suelta (los dedos de la pose de reposo); al correr, el puño flojo del clip
+    const open = o.k * (1 - run);
+    if (open > 0.01) { const M = clips.idle.mean; for (const i of FINGERS) { tq.set(M[i * 4], M[i * 4 + 1], M[i * 4 + 2], M[i * 4 + 3]); bones[i].quaternion.slerp(tq, open); } }
+    for (const a of ARMS) {
+      const g = a.side > 0 ? o.gl || 0 : o.gr || 0, sw = 1 - 0.9 * Math.max(g, o.calm || 0);
+      const ph = o.phase + (a.side > 0 ? 0 : 0.012), amp = A * (a.side > 0 ? 1 : 0.94) * sw;
+      const s1 = Math.cos(tau * ph) * a.side, s2 = Math.cos(tau * (ph - 0.035)) * a.side, s3 = Math.cos(tau * (ph - 0.09)) * a.side;
+      // con un gesto en marcha el brazo va a una pose de reposo (codo a noventa junto al cuerpo) y el gesto gira desde ahí
+      const th = mix(th0 + amp * s1, -38, g), fl = mix(f0 + fA * s2 * sw + f2 * Math.cos(2 * tau * ph), 89, g);
+      const ab = mix(abd, 30, g), yw = mix(yaw0 + yawA * s1 * sw, 0, g);
+      rZ.setFromAxisAngle(ZA, -a.side * yw * D2R); rY.setFromAxisAngle(YA, -a.side * ab * D2R);
+      rS.copy(rZ).multiply(rY);
+      // brazo
+      rX.setFromAxisAngle(XA, -th * D2R); tq.copy(rS).multiply(rX).multiply(a.qu);
+      parentQ(a.up, pq); tq.premultiply(pq.invert()); a.up.quaternion.slerp(tq, o.k);
+      // antebrazo: mismo giro del hombro más la flexión del codo
+      rX.setFromAxisAngle(XA, -(th + fl) * D2R); tq.copy(rS).multiply(rX).multiply(a.ql);
+      parentQ(a.lo, pq); tq.premultiply(pq.invert()); a.lo.quaternion.slerp(tq, o.k);
+      // mano: sigue al antebrazo con un punto de retraso (muñeca suelta)
+      rX.setFromAxisAngle(XA, -(th + fl + 5 * s3 * sw * run) * D2R); tq.copy(rS).multiply(rX).multiply(a.qh);
+      parentQ(a.hand, pq); tq.premultiply(pq.invert()); a.hand.quaternion.slerp(tq, o.k);
+    }
   }
   const feet = [[0, 0, 0, 0], [0, 0, 0, 0]];
   const v3 = new THREE.Vector3();
@@ -294,30 +386,41 @@ export async function createBody(ctx, { base, ENV, U }) {
   function update(s) {
     const v = s.v;
     const w = sstep(0.25, 2.2, v), r1 = sstep(5.8, 7.6, v), r2 = sstep(8.8, 13.2, v);
-    const amp = 0.66 + 0.34 * sstep(7.0, 10.5, v);       // trote suave = zancada y braceo cortos; se abren al acelerar
+    const amp = 0.52 + 0.36 * sstep(7.0, 12.5, v);       // trote suave = zancada corta; se abre al acelerar
+    const ampT = 0.22 + 0.06 * sstep(8.0, 12.0, v);      // el pecho gira poco (los clips lo retuercen ±40°)
     tIdle += s.dt;
     const wIdle = 1 - w, wWalk = w * (1 - r1), wJog = w * r1 * (1 - r2), wSpr = w * r1 * r2;
     let first = true;
     if (wIdle > 0.0001) { add('idle', tIdle / clips.idle.dur, wIdle, first); first = false; }
-    if (wWalk > 0.0001) { add('walk', s.phase, wWalk, first); first = false; }
-    if (wJog > 0.0001) { add('jog', s.phase, wJog, first, (s.bounce ?? 1) * amp, amp); first = false; }
-    if (wSpr > 0.0001) { add('sprint', s.phase, wSpr, first, s.bounce ?? 1); first = false; }
-    // con un gesto en marcha, ese brazo deja de bracear (va hacia la pose media) para que el gesto se lea
+    if (wWalk > 0.0001) { add('walk', s.phase, wWalk, first, 1, 1, 0.85); first = false; }
+    if (wJog > 0.0001) { add('jog', s.phase, wJog, first, (s.bounce ?? 1) * amp, amp, ampT); first = false; }
+    if (wSpr > 0.0001) { add('sprint', s.phase, wSpr, first, (s.bounce ?? 1) * 0.9, 0.92, 0.42); first = false; }
     const g = s.gest, gw = g ? g.w : 0;
-    if (gw > 0.001 && RIGHT.has(g.kind)) overlayMean(ARM_R, gw * 0.85);
-    if (gw > 0.001 && BOTH.has(g.kind)) { overlayMean(ARM_R, gw * 0.6); overlayMean(ARM_L, gw * 0.6); }
+    const PROC = (globalThis.__LUCIA_ARMS ?? 1) > 0;      // brazos calculados (0 = los del clip, para comparar)
+    if (!PROC) {
+      if (gw > 0.001 && RIGHT.has(g.kind)) overlayMean(ARM_R, gw * 0.85);
+      if (gw > 0.001 && BOTH.has(g.kind)) { overlayMean(ARM_R, gw * 0.6); overlayMean(ARM_L, gw * 0.6); }
+    }
     for (let k = 0; k < NB; k++) {
       const o = k * 4; const l = Math.hypot(Q[o], Q[o + 1], Q[o + 2], Q[o + 3]) || 1;
       bones[k].quaternion.set(Q[o] / l, Q[o + 1] / l, Q[o + 2] / l, Q[o + 3] / l);
     }
-    bones[iPel].position.set(PV[0], PV[1], PV[2]);
+    // con la zancada recortada la pierna de apoyo no llega a estirarse del todo: se baja la cadera lo justo para que pise
+    bones[iPel].position.set(PV[0], PV[1], PV[2] - 0.028 * w * sstep(8.0, 12.0, v));
     // postura de cinta: las carreras de la biblioteca van muy echadas hacia delante (de videojuego); aquí se endereza
     // el tronco y la cabeza vuelve a mirar al frente. s.upright = cuánto (1 = del todo)
     const back = (s.upright ?? 1) * (15 * wJog + 5 * wSpr);          // en el tramo rápido se echa algo más adelante
     if (back > 0.01) { turn('spine_01', XA, -back * 0.55); turn('spine_02', XA, -back * 0.45); turn('neck_01', XA, back * 0.55); }
     // brazos de corredora: los codos más pegados al cuerpo que en la animación (que los abre mucho)
-    const tuck = (s.tuck ?? 1) * (11 * wJog + 9 * wSpr + 3 * wWalk);
-    if (tuck > 0.01) { turn('upperarm_l', YA, tuck); turn('upperarm_r', YA, -tuck); }
+    if (PROC) {
+      // con un gesto en marcha, ese brazo deja de bracear para que el gesto se lea
+      // (un gesto de un brazo lo lleva a su pose de reposo; uno de los dos brazos solo acorta el braceo, sin sacarlos de sitio)
+      const gr = gw > 0.001 && RIGHT.has(g.kind) ? gw * 0.85 : 0, calm = gw > 0.001 && BOTH.has(g.kind) ? gw * 0.55 : 0;
+      arms({ k: w, phase: s.phase, v, run: r1, gl: 0, gr: Math.max(gr, s.raise || 0), calm });
+    } else {
+      const tuck = (s.tuck ?? 1) * (11 * wJog + 9 * wSpr + 3 * wWalk);
+      if (tuck > 0.01) { turn('upperarm_l', YA, tuck); turn('upperarm_r', YA, -tuck); }
+    }
     // cuenta atrás: el brazo derecho sube con el puño a la altura de la cara
     if (s.raise > 0.001) { turn('upperarm_r', XA, -52 * s.raise); turn('upperarm_r', YA, 34 * s.raise); turn('lowerarm_r', XA, -30 * s.raise); }
     // tu avatar: con el esfuerzo (tus pulsaciones) respira más hondo y más rápido, sube los hombros y carga la cabeza
@@ -358,7 +461,7 @@ export async function createBody(ctx, { base, ENV, U }) {
     switch (kind) {
       case 'pecho':    // «relaja los hombros y abre el pecho»: hombros atrás y abajo, pecho arriba, brazos algo abiertos
         turn('spine_03', XA, -9 * w); turn('spine_02', XA, -4 * w); turn('clavicle_l', ZA, 13 * w); turn('clavicle_r', ZA, -13 * w);
-        turn('clavicle_l', YA, 5 * w); turn('clavicle_r', YA, -5 * w); turn('upperarm_l', YA, -13 * w); turn('upperarm_r', YA, 13 * w); break;
+        turn('clavicle_l', YA, 5 * w); turn('clavicle_r', YA, -5 * w); turn('upperarm_l', YA, -9 * w); turn('upperarm_r', YA, 9 * w); break;
       case 'alto':     // «mirada al frente, cuerpo alto»: se estira
         turn('spine_01', XA, -4 * w); turn('spine_03', XA, -5 * w); turn('neck_01', XA, 4 * w); break;
       case 'brazos':   // «brazos a noventa grados»: codos pegados y braceo recto

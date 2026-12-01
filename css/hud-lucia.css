@@ -19,10 +19,12 @@
 .lx-bar__prog { position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: rgba(255, 255, 255, .16); }
 .lx-bar__prog i { display: block; height: 100%; background: #fff; transform-origin: 0 50%; transform: scaleX(0); }
 
-.lx-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 4px 0 6px; text-shadow: 0 1px 12px rgba(0, 0, 0, .6); }
+.lx-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 4px 0 6px; text-shadow: 0 1px 12px rgba(0, 0, 0, .6); }
+.lx-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 0 4px 0 6px; text-shadow: 0 1px 12px rgba(0, 0, 0, .6); }
 .lx-l { min-width: 0; }
-.lx-zone { display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 800; letter-spacing: 2.2px; color: var(--zc); white-space: nowrap; }
+.lx-zone { min-width: 0; display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 800; letter-spacing: 2.2px; color: var(--zc); white-space: nowrap; }
 .lx-zone i { width: 7px; height: 7px; border-radius: 50%; background: var(--zc); flex: none; }
+.lx-zone span { overflow: hidden; text-overflow: ellipsis; }
 .lx-spdrow { display: flex; align-items: flex-end; gap: 8px; margin-top: 2px; }
 .lx-spd { font-size: 60px; line-height: .98; font-weight: 800; letter-spacing: -1px; }
 .lx-u { display: flex; flex-direction: column; gap: 4px; padding-bottom: 7px; }
@@ -41,6 +43,43 @@
 .lx-next i[data-up="0"] { border-bottom: 0; border-top: 9px solid var(--nc); }
 .lx[data-next="0"] .lx-next i { display: none; }
 .lx[data-next="0"] .lx-next { color: rgba(255, 255, 255, .8); }
+
+/* ── con pulso (reloj): el pulso, a la derecha de la velocidad y tan grande como ella; el tramo pasa a una línea debajo ── */
+.lx-p { flex: none; text-align: right; --tz: #30D158; --stc: rgba(255, 255, 255, .16); --stk: #fff; }
+.lx-goal { flex: none; display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 800; letter-spacing: .6px; color: rgba(255, 255, 255, .9); white-space: nowrap; }
+.lx-goal svg { width: 13px; height: 13px; fill: var(--hz, #fff); flex: none; animation: lx-beat var(--beat, 1s) ease-in-out infinite; }
+.lx-goal em { font-style: normal; }
+.lx[data-st="wait"] .lx-goal svg { animation: none; fill: rgba(255, 255, 255, .5); }
+.lx-p__main { display: flex; align-items: center; justify-content: flex-end; gap: 9px; }
+.lx-p__main b { font-size: 52px; line-height: 1; font-weight: 800; letter-spacing: -1px; color: var(--hz); }
+.lx-p__st { order: -1; max-width: 118px; font-size: 12.5px; line-height: 1.2; font-weight: 800; letter-spacing: .8px; padding: 6px 9px 5px; border-radius: 8px; background: var(--stc); color: var(--stk); text-align: center; text-shadow: none; }
+.lx-p__st:empty { display: none; }
+.lx-p[data-st="in"] { --stc: #30D158; --stk: #04210d; }
+.lx-p[data-st="high"] { --stc: #FF453A; --stk: #fff; }
+.lx-p[data-st="low"] { --stc: #64D2FF; --stk: #03202c; }
+.lx-p[data-st="rising"], .lx-p[data-st="falling"] { --stc: rgba(255, 255, 255, .2); --stk: #fff; }
+.lx-p[data-st="wait"] .lx-p__main b { color: rgba(255, 255, 255, .5); }
+.lx-p[data-st="wait"] .lx-p__st { max-width: 96px; font-size: 10.5px; }
+.lx-p__bar { position: relative; height: 6px; margin-top: 5px; border-radius: 3px; background: rgba(255, 255, 255, .2); }
+.lx-p__band { position: absolute; top: 0; bottom: 0; left: var(--b0, 0); width: var(--bw, 0); border-radius: 3px; background: var(--tz); }
+.lx-p__mark { position: absolute; top: -4px; left: var(--m, 0); width: 4px; height: 14px; margin-left: -2px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, .55); transition: left .6s ease; }
+.lx-p[data-st="wait"] .lx-p__mark { display: none; }
+@keyframes lx-beat { 0%, 100% { transform: scale(1); } 12% { transform: scale(1.28); } 30% { transform: scale(1); } }
+.pl[data-status="paused"] .lx-goal svg { animation: none; }
+@media (prefers-reduced-motion: reduce) { .lx-goal svg { animation: none; } .lx-p__mark { transition: none; } }
+/* la velocidad se iguala al pulso y sus unidades bajan a una línea; lo que queda del tramo y lo siguiente, a otra debajo */
+.lx[data-hr="1"] .lx-row { flex-wrap: wrap; row-gap: 8px; }
+.lx[data-hr="1"] .lx-l { flex: 1 1 0; }
+.lx[data-hr="1"] .lx-spdrow { flex-direction: column; align-items: flex-start; gap: 3px; }
+.lx[data-hr="1"] .lx-spd { font-size: 52px; line-height: 1; }
+.lx[data-hr="1"] .lx-u { flex-direction: row; align-items: baseline; gap: 9px; padding-bottom: 0; height: 15px; }
+.lx[data-hr="1"] .lx-kmh { order: -1; }
+.lx[data-hr="1"] .lx-r { order: 3; flex: 1 0 100%; display: flex; align-items: baseline; gap: 8px; text-align: left; padding-top: 7px; border-top: 1px solid rgba(255, 255, 255, .14); }
+.lx[data-hr="1"] .lx-left { font-size: 21px; line-height: 1; }
+.lx[data-hr="1"][data-cd="1"] .lx-left { font-size: 28px; }
+.lx[data-hr="1"] .lx-next { margin-left: auto; min-width: 0; overflow: hidden; }
+.lx[data-hr="1"] .lx-next span { overflow: hidden; text-overflow: ellipsis; }
+.lx-data[data-hr="1"] .lx-hr { display: none; }
 
 .lx-data { position: absolute; z-index: 3; left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); transition: opacity .25s; }
 .lx-nums { display: flex; align-items: baseline; gap: 14px; padding: 0 10px; white-space: nowrap; }

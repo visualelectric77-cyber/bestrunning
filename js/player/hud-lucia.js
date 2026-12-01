@@ -4,6 +4,9 @@
 //   mountLuciaHud(raíz) → { update(modelo), destroy() }  (crea el DOM una vez y solo toca lo que cambia)
 // Arriba: clase · tramo n/N · transcurrido · restante · progreso; zona, VELOCIDAD, ritmo e inclinación; lo que queda del
 // tramo (o «cambio en 3-2-1») y lo siguiente. Abajo (junto al perfil de la clase): distancia, kcal, pulso y la música.
+// CON PULSO (reloj): el pulso sube arriba, a la derecha de la velocidad y tan grande como ella — cifra en el color de tu
+// zona, «EN ZONA / ALTO +5 / BAJO −3» en una placa de color y la barra con la franja objetivo y dónde vas; lo que queda
+// del tramo y lo siguiente pasan a una línea debajo. Sin pulso se queda como estaba (objetivo abajo, en pequeño).
 import { ZONES } from '../training/levels.js';
 
 const kmh = (v) => (Number(v) || 0).toFixed(1).replace('.', ',');
@@ -13,7 +16,10 @@ const HR_COLORS = ['#64D2FF', '#30D158', '#FFD60A', '#FF9F0A', '#FF375F'];
 /**
  * Modelo del marcador a partir de engine.getState().
  * x: { title, n (tramos), elapsed, remaining (textos ya formateados), total (s), zoneName, pace, incl, next ({ zone, speed,
- *      sec } | null), km, kcal, hr (ppm o 0), hrZone (1…5 o 0), hrObj («obj. 106–123» o ''), np (música que suena o '') }
+ *      sec } | null), km, kcal, hr (ppm o 0), hrZone (1…5 o 0), hrObj («obj. 106–123» o ''), np (música que suena o ''),
+ *      pulse: null | { st ('wait' | 'in' | 'high' | 'low' | 'rising' | 'falling'), text («En zona», «Alto · +5»…),
+ *      obj («Z3 · 138–152»), b0, bw, m (posiciones CSS de la franja objetivo y de la marca), tz (color de la franja) } }
+ *   (x.pulse es lo que pinta el pulso grande del HUD de siempre: mismo criterio, también en test VAM y en carrera)
  */
 export function luciaHudModel(s, x = {}) {
   const seg = s?.segment || {};
@@ -37,15 +43,24 @@ export function luciaHudModel(s, x = {}) {
     km: x.km || '0,00', kcal: x.kcal || '0',
     pulse: hr > 0 ? String(hr) : '—', pulseColor: hz ? HR_COLORS[hz - 1] : '', pulseZone: hz ? `Z${hz}` : '', hrObj: x.hrObj || '',
     np: x.np || '',
+    hrOn: !!x.pulse, hrSt: x.pulse?.st || 'wait', hrText: String(x.pulse?.text || '').toUpperCase(), hrGoal: x.pulse?.obj || '',
+    b0: x.pulse?.b0 || '0%', bw: x.pulse?.bw || '0%', hm: x.pulse?.m || '0%', tz: x.pulse?.tz || '#fff',
   };
 }
 
 const TOP = `
   <div class="lx-bar"><b data-k="title"></b><span class="lx-bar__seg num" data-k="seg"></span><span class="lx-bar__el num" data-k="elapsed"></span><span class="lx-bar__rem num" data-k="remaining"></span><i class="lx-bar__prog"><i data-k="prog"></i></i></div>
+  <div class="lx-head">
+    <div class="lx-zone"><i></i><span data-k="zone"></span></div>
+    <div class="lx-goal" data-k="goalBox" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5C5.5 15.6 2.5 12.4 2.5 8.8 2.5 6.1 4.6 4 7.2 4c1.9 0 3.6 1 4.8 2.7C13.2 5 14.9 4 16.8 4c2.6 0 4.7 2.1 4.7 4.8 0 3.6-3 6.8-9.5 11.7z"/></svg><em data-k="hrGoal"></em></div>
+  </div>
   <div class="lx-row">
     <div class="lx-l">
-      <div class="lx-zone"><i></i><span data-k="zone"></span></div>
       <div class="lx-spdrow"><span class="lx-spd num" data-k="speed"></span><span class="lx-u"><span class="lx-incl" data-k="incl"></span><span class="lx-pace"><b class="num" data-k="pace"></b><small>MIN/KM</small></span><b class="lx-kmh">KM/H</b></span></div>
+    </div>
+    <div class="lx-p" data-k="hrBox" data-st="wait" hidden>
+      <div class="lx-p__main"><b class="num" data-k="pulseBig"></b><span class="lx-p__st" data-k="hrText"></span></div>
+      <div class="lx-p__bar"><i class="lx-p__band"></i><i class="lx-p__mark"></i></div>
     </div>
     <div class="lx-r">
       <div class="lx-lab" data-k="leftLabel"></div>
@@ -79,6 +94,16 @@ export function mountLuciaHud(root) {
     if (last.pzOn !== pz) { last.pzOn = pz; el.pz.hidden = !pz; }
     if (pz) { text('pz', m.pulseZone); css('pzc', el.pz, 'background', m.pulseColor); }
     css('hrc', el.pulse, 'color', m.pulseColor || '#fff');
+    // pulso grande (con reloj): arriba, junto a la velocidad
+    if (last.hrOn !== m.hrOn) { last.hrOn = m.hrOn; el.hrBox.hidden = !m.hrOn; el.goalBox.hidden = !m.hrOn; top.setAttribute('data-hr', m.hrOn ? '1' : '0'); data.setAttribute('data-hr', m.hrOn ? '1' : '0'); }
+    if (m.hrOn) {
+      text('pulseBig', m.pulse); text('hrText', m.hrText); text('hrGoal', m.hrGoal);
+      attr('hrSt', el.hrBox, 'data-st', m.hrSt);
+      css('hz', top, '--hz', m.pulseColor || '#fff'); attr('hrSt2', top, 'data-st', m.hrSt); css('tz', el.hrBox, '--tz', m.tz);
+      css('b0', el.hrBox, '--b0', m.b0); css('bw', el.hrBox, '--bw', m.bw); css('hm', el.hrBox, '--m', m.hm);
+      const bpm = Number(m.pulse) || 0;
+      css('beat', top, '--beat', bpm ? `${(60 / bpm).toFixed(2)}s` : '1s');
+    }
     const np = !!m.np;
     if (last.npOn !== np) { last.npOn = np; el.npBox.hidden = !np; }
   }
