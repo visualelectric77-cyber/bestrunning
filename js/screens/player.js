@@ -100,6 +100,8 @@ const YT_NO_VOLUME = (() => {
 const CAP_NUM = /\b(coma|cero|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieci\w+|veinte|veinti\w+|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien|ciento|segundos?|minutos?)\b/i;
 const CTL_SEL = '.hud-ctl, .hud-tools';
 /** Icono de tele (modo TV / AirPlay); propio para no tocar el set de iconos compartido. */
+// «Sigue tu cabeza»: una cabeza con dos flechas a los lados (botón de la clase para apagarlo o encenderlo al momento)
+const headIcon = (size = 20) => `<svg class="icon icon--head" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="9" r="3.6"/><path d="M6 20c.8-3.300 3.200-5 6-5s5.200 1.700 6 5"/><path d="M4.600 7 2.800 9l1.800 2M19.400 7l1.800 2-1.800 2"/></svg>`;
 const tvIcon = (size = 20) => `<svg class="icon icon--tv" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2.8" y="4.5" width="18.4" height="12.4" rx="2.6"/><path d="M8.2 20.2h7.6M12 17v3.2"/></svg>`;
 const visuals0Quality = () => {
   try { return getState().visuals?.quality || 'auto'; } catch { return 'auto'; }
@@ -1219,6 +1221,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
           <div class="hud-tools">
             <button class="hud-btn" data-act="exit" aria-label="Terminar entrenamiento">${icon('close', 18)}</button>
             <span class="hud-tools__sp"></span>
+            <button class="hud-btn hud-tvbtn hud-headbtn" data-act="head" aria-pressed="false" aria-label="Seguir tu cabeza" hidden>${headIcon(18)}</button>
             <button class="hud-btn hud-tvbtn" data-act="tv" aria-pressed="${tvOn}" aria-label="${tvOn ? 'Salir del modo TV' : 'Modo TV (AirPlay)'}">${tvIcon(18)}</button>
             <button class="hud-btn" data-act="list" aria-label="Ver estructura de la clase">${icon('list', 18)}</button>
           </div>
@@ -1921,6 +1924,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (!scene || disposed || reducedMotion()) return;
     if (engine && engine.getState().status !== 'running') return;
     import('../player/headtrack.js').then((m) => {
+      syncHeadBtn(m);
       // con la Ventana 3D activada la cabeza se sigue sola: no hace falta activar además «Sigue tu cabeza»
       if (!scene || disposed || !(m.headTrackOn() || m.headWindowOn())) return;
       const onlyWindow = !m.headTrackOn();
@@ -1948,6 +1952,35 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   function stopHead() {
     try { head?.stop(); } catch { /* nada */ }
+  }
+
+  /** Pose filtrada de tu cabeza para quien la quiera además del núcleo (Lucía: te acercas ⇒ la cámara se acerca). */
+  function headPoseNow(ms) {
+    return head ? head.pose(ms) : null;
+  }
+
+  /** Botón de la clase: solo donde la app puede seguir la cabeza; marcado si está encendido. */
+  function syncHeadBtn(m) {
+    const b = root?.querySelector('[data-act="head"]');
+    if (!b) return;
+    const ok = !!m.headSource() && !!scene && !reducedMotion();
+    const on = m.headTrackOn();
+    b.hidden = !ok;
+    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-label', on ? 'Dejar de seguir tu cabeza' : 'Seguir tu cabeza');
+  }
+
+  /** Apaga o enciende «Sigue tu cabeza» en mitad de la clase (hay veces que marea): es el mismo ajuste de Perfil. */
+  function toggleHead() {
+    import('../player/headtrack.js').then((m) => {
+      if (!root || disposed) return;
+      const on = !m.headTrackOn();
+      m.setHeadTrackOn(on);
+      if (on) { headWarned = false; startHead(); }
+      else if (!m.headWindowOn()) stopHead();      // la Ventana 3D sigue necesitando la cabeza
+      syncHeadBtn(m);
+      toast(on ? 'Sigo tu cabeza' : 'Ya no sigo tu cabeza', { icon: 'info', duration: 2200 });
+    }).catch(() => {});
   }
 
   /** Escenario de esta clase: elección de Preparación › preferencia de Perfil ('auto' = según el tipo de clase). */
@@ -2020,6 +2053,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
     const st = pulse && bpm > 0 ? pulse.st : '';
     const key = `${bpm}:${z}:${st}`;
     if (cache.lxHr !== key || cache.lxN % 12 === 0) { cache.lxHr = key; sceneEvent('hr', { bpm, zone: z, hrMax: Number(getState().profile?.hrMax) || 0, st }); }
+    // … y tu cabeza, si la app la sigue: en este mundo, acercarte a la pantalla acerca la cámara a Lucía
+    if (cache.lxN % 12 === 1) sceneEvent('head', { pose: headPoseNow });
   }
   /** ¿Lleva el marcador del box? (con vídeo de YouTube o sin 3D no hay mundo: el marcador de siempre). */
   function boxHudOn() {
@@ -3684,6 +3719,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (cache.status === 'running' && act !== 'toggle') showCtl();
     if (act === 'toggle') onToggle();
     else if (act === 'tv') toggleTv();
+    else if (act === 'head') toggleHead();
     else if (act === 'prev') doSkip(-1);
     else if (act === 'next') doSkip(1);
     else if (act === 'exit') onExit();

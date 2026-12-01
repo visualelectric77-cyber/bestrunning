@@ -262,6 +262,7 @@ export async function createTheme(ctx) {
   };
   const camB = { p: new THREE.Vector3(), l: new THREE.Vector3() };
   let push = 0;
+  let headFn = null, lean = 0;     // tu cabeza (evento 'head' { pose }): acercarte a la pantalla acerca la cámara a Lucía
   const frame0 = frameCamera;
   frameCamera = () => { frame0(); camB.p.copy(rig.target.position); camB.l.copy(rig.target.lookAt); };
   frameCamera(); rig.snap();
@@ -334,8 +335,16 @@ export async function createTheme(ctx) {
       if (!view() || view() === 'full') {
         push = damp(push, clamp01((v - 8.5) / 5), 0.9, dt);
         const k = f.reducedMotion ? 0 : 1, sw = Math.sin(f.time * 0.23);
-        rig.target.position.set(camB.p.x + sw * 0.09 * k, camB.p.y + Math.sin(f.time * 0.17 + 1.0) * 0.025 * k, camB.p.z - 0.42 * push * k);
-        rig.target.lookAt.set(camB.l.x + sw * 0.012 * k, camB.l.y + 0.02 * push * k, camB.l.z);
+        // tu cabeza (si la app la sigue): te acercas a la pantalla ⇒ la cámara se acerca a Lucía (hasta ~20 % más grande con
+        // 12 cm); te echas atrás ⇒ se retira un poco. La pose ya viene filtrada (sin el rebote de la zancada) y con su peso.
+        let hz = 0;
+        if (headFn && k) { try { const hp = headFn(); if (hp && hp.w > 0) hz = clamp(-hp.z / 0.12, -1, 1) * hp.w; } catch { hz = 0; } }
+        if (globalThis.__LUCIA_LEAN != null) hz = Number(globalThis.__LUCIA_LEAN) || 0;      // laboratorio
+        lean = damp(lean, hz, 5, dt);
+        const zin = Math.max(0, lean), zout = Math.max(0, -lean);
+        rig.target.position.set(camB.p.x + sw * 0.09 * k, camB.p.y + Math.sin(f.time * 0.17 + 1.0) * 0.025 * k + 0.07 * zin,
+          camB.p.z - 0.42 * push * k - 0.65 * zin + 0.45 * zout);
+        rig.target.lookAt.set(camB.l.x + sw * 0.012 * k, camB.l.y + 0.02 * push * k + 0.07 * zin, camB.l.z);
       }
       zone.copy(f.accent);
       charU.uTime.value = f.time;
@@ -370,6 +379,7 @@ export async function createTheme(ctx) {
         hr.target = Number(data?.bpm) || 0;
         if (data && 'zone' in data) { hr.zone = Number(data.zone) || 0; hr.max = Number(data.hrMax ?? data.max) || hr.max; }
       }
+      else if (type === 'head') { headFn = typeof data?.pose === 'function' ? data.pose : null; }
       else if (type === 'seek') { voice = null; cdHold = 0; }
       else if (type === 'finish') post.pulse(0.06, 2.5);
       room?.event?.(type, data);

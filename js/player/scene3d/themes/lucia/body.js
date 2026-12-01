@@ -59,6 +59,10 @@ float seg7(vec2 p, int n) {
   return a;
 }
 float gs(float u, float c, float s) { float d = (u - c) / s; return exp(-d * d); }
+// brillo de los reflejos (0 = espejo … 1 = mate). Con el espejo, las luces finas de la sala salían como vetas y esquirlas
+// que corrían por el cuerpo al moverse («grietas»): barniz satinado en la carcasa y fibra más mate.
+#define RSHELL 0.42
+#define RFIBER 0.60
 // un latido de electrocardiograma (u 0..1): P, QRS, T
 float ecg(float u) { return 0.10 * gs(u, 0.18, 0.035) - 0.13 * gs(u, 0.365, 0.012) + 1.0 * gs(u, 0.40, 0.013) - 0.24 * gs(u, 0.436, 0.014) + 0.22 * gs(u, 0.63, 0.05); }
 void main() {
@@ -79,11 +83,11 @@ void main() {
     vec3 alb = mix(vec3(0.80, 0.79, 0.80), vec3(0.72, 0.76, 0.84), fres * 0.8);
     alb = mix(alb, alb * vec3(1.05, 0.94, 0.90), uEffort * 0.5);          // con el esfuerzo, la perla se calienta un punto
     float so = mix(0.30, 1.0, ao);
-    vec3 sc = envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, 0.16) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so;
+    vec3 sc = envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, RSHELL) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so;
     sc = min(sc, vec3(1.08));
     // junta: fibra oscura satinada, con un tejido muy fino
     vec3 f0 = vec3(0.045, 0.047, 0.052);
-    vec3 jc = envCol(R, 0.36) * (f0 + (1.0 - f0) * fres) * mix(0.25, 1.0, ao) + envCol(N, 1.0) * vec3(0.012) * ao;
+    vec3 jc = envCol(R, RFIBER) * (f0 + (1.0 - f0) * fres) * mix(0.25, 1.0, ao) + envCol(N, 1.0) * vec3(0.012) * ao;
     col = mix(jc, sc, shell);
     // canto de la carcasa: sombra en la junta pegada al borde (relieve) y un filo claro en el canto
     col *= 1.0 - 0.6 * exp(-max(-F, 0.0) / 0.0022) * (1.0 - shell);
@@ -133,7 +137,7 @@ void main() {
   } else if (m == 1) {                            // casco y coleta: la misma perla que la carcasa (la cara es la máscara negra)
     vec3 alb = mix(vec3(0.80, 0.79, 0.80), vec3(0.72, 0.76, 0.84), fres * 0.8);
     float so = mix(0.30, 1.0, ao);
-    col = min(envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, 0.16) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so, vec3(1.08));
+    col = min(envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, RSHELL) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so, vec3(1.08));
   } else if (m == 3) {                            // coletero: metal champán
     vec3 f0 = vec3(0.92, 0.70, 0.52);
     col = min(envCol(R, 0.2) * (f0 + (1.0 - f0) * fres) * 1.1, vec3(1.0));
@@ -169,8 +173,8 @@ const sstep = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a)
 
 export async function createBody(ctx, { base, ENV, U }) {
   const { THREE } = ctx;
-  const r = await fetch(base + 'lucia2.bin');
-  if (!r.ok) throw new Error('lucia: no se pudo cargar lucia2.bin');
+  const r = await fetch(base + 'lucia3.bin');
+  if (!r.ok) throw new Error('lucia: no se pudo cargar lucia3.bin');
   const buf = await r.arrayBuffer();
   const dv = new DataView(buf); const hl = dv.getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
