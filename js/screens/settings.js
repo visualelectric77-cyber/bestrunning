@@ -818,6 +818,7 @@ function displayHtml(s) {
       ${toggleRow('st-bob', 'Balanceo de cámara', 'La cámara sigue tu zancada, muy sutil. Nunca se mueve con «Reducir movimiento»', v.strideBob)}
       ${toggleRow('st-tvmode', 'Modo TV por defecto', 'Cifras gigantes para verlas en la tele por AirPlay. Un toque muestra todos los datos', v.tvMode)}
       ${toggleRow('st-captions', 'Subtítulos del coach', 'Lo que dice tu coach, en una línea pequeña sobre el rótulo inferior (también con la voz silenciada)', v.captions !== false)}
+      ${toggleRow('st-lucia-shots', 'Lucía: cambios de plano', 'Con el escenario Lucía, la cámara pasa de vez en cuando a un plano de perfil, de sus pies o de tres cuartos. Apágalo si prefieres verla siempre de frente', luciaShotsOn())}
     `, 'La escena se mueve a la velocidad real de tu cinta y cambia de color con cada tramo. Los datos siempre por delante: cifras nítidas sobre una escena oscura. Con «Reducir movimiento» del iPhone, todo se vuelve sereno.')}
     <section class="card pl-demo" data-demo3d>
       <div class="pl-demo__stage" data-demo-stage data-scene-bg style="${demoBg(demoWorld(sc.id))}">
@@ -839,6 +840,10 @@ function displayHtml(s) {
    js/player/youtube.js ni el script de YouTube (contrato con ../screens/player.js). */
 const LAB_YT_KEY = 'ritmup.lab.youtube';
 const labYtOn = () => safe(() => localStorage.getItem(LAB_YT_KEY) === 'on', false);
+/* Lucía: cambios de plano. Encendidos de serie; localStorage 'ritmup.lucia.shots' = 'off' deja la cámara fija (contrato con
+   ../screens/player.js, que lo lee durante la clase: el cambio se nota sin salir de ella). */
+const LUCIA_SHOTS_KEY = 'ritmup.lucia.shots';
+const luciaShotsOn = () => safe(() => localStorage.getItem(LUCIA_SHOTS_KEY) !== 'off', true);
 /* Sigue tu cabeza (beta): localStorage 'ritmup.headtrack' = 'on' (contrato con ../player/headtrack.js). */
 const LAB_HEAD_KEY = 'ritmup.headtrack';
 const labHeadOn = () => safe(() => localStorage.getItem(LAB_HEAD_KEY) === 'on', false);
@@ -2886,6 +2891,9 @@ const PAGES = {
       } else if (id === 'st-captions') {
         haptic('selection');
         set({ captions: !!v });
+      } else if (id === 'st-lucia-shots') {
+        haptic('selection');
+        safe(() => { if (v) localStorage.removeItem(LUCIA_SHOTS_KEY); else localStorage.setItem(LUCIA_SHOTS_KEY, 'off'); });
       } else if (id === 'st-lab-head') {
         haptic('selection');
         safe(() => localStorage.setItem(LAB_HEAD_KEY, v ? 'on' : 'off'));

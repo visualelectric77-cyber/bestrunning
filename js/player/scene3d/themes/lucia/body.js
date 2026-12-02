@@ -33,6 +33,9 @@ uniform vec3 uHrCol;
 uniform float uBars[${BARS}];
 uniform vec3 uVozCol;
 uniform vec3 uKit;                   // ropa (versión deportiva): altura de la cintura, del bajo de la malla y 1 si lleva ropa
+uniform float uIgnite;               // modo sprint (0..1): la fibra de las juntas se enciende por dentro
+uniform vec3 uSpd; uniform float uSpdK;   // velocidad nueva en el visor al cambiar de tramo: decenas (−1 = no hay), unidades, décimas · cuánto se ve
+uniform float uSmile;                // 0 = línea neutra · 1 = contenta: la línea se parte en dos ojos arqueados (∩ ∩)
 uniform vec2 uLook;                  // hacia dónde mira (−1..1): lo de la máscara se desplaza un poco, como unos ojos
 varying vec3 vN, vW, vRest;
 varying vec4 vF;
@@ -63,7 +66,7 @@ float seg7(vec2 p, int n) {
 float gs(float u, float c, float s) { float d = (u - c) / s; return exp(-d * d); }
 // brillo de los reflejos (0 = espejo … 1 = mate). Con el espejo, las luces finas de la sala salían como vetas y esquirlas
 // que corrían por el cuerpo al moverse («grietas»): barniz satinado en la carcasa y fibra más mate.
-#define RSHELL 0.42
+#define RSHELL 0.50
 #define RFIBER 0.60
 // un latido de electrocardiograma (u 0..1): P, QRS, T
 float ecg(float u) { return 0.10 * gs(u, 0.18, 0.035) - 0.13 * gs(u, 0.365, 0.012) + 1.0 * gs(u, 0.40, 0.013) - 0.24 * gs(u, 0.436, 0.014) + 0.22 * gs(u, 0.63, 0.05); }
@@ -90,6 +93,15 @@ void main() {
     // junta: fibra oscura satinada, con un tejido muy fino
     vec3 f0 = vec3(0.045, 0.047, 0.052);
     vec3 jc = envCol(R, RFIBER) * (f0 + (1.0 - f0) * fres) * mix(0.25, 1.0, ao) + envCol(N, 1.0) * vec3(0.012) * ao;
+    // MODO SPRINT: en los tramos rápidos la fibra se enciende por dentro con el color del tramo — hilos de luz que suben
+    // por cada junta y laten con tu pulso; más viva junto al canto de la carcasa
+    if (uIgnite > 0.003) {
+      // (luz lisa, sin dibujo: a Nacho las rayas sobre el cuerpo no le gustan) sale de dentro, por el canto de la carcasa,
+      // y una onda lenta la recorre de abajo arriba
+      float core = exp(-max(-F, 0.0) / 0.010);
+      float wave = 0.5 + 0.5 * sin(vRest.z * 7.0 - uTime * 3.2);
+      jc += uZone * uIgnite * (0.16 + 1.05 * core) * (0.70 + 0.30 * wave) * (0.85 + 0.55 * uBeatP) * mix(0.55, 1.0, ao);
+    }
     col = mix(jc, sc, shell);
     // ROPA (versión deportiva): tejido técnico mate sobre el cuerpo. Camiseta del color de la zona y malla grafito; las
     // bandas (cinturilla, dobladillos) son rectas porque se miden en la postura de reposo; ribete reflectante en los cantos.
@@ -158,21 +170,37 @@ void main() {
     }
     float line = smoothstep(0.0009, 0.0015, F) * (1.0 - smoothstep(0.0030, 0.0038, F)) * vF.z;
     col += mix(uZone, uHrCol, 0.5 * step(1.0, uBpm)) * uGlow * line * (1.0 + 0.9 * uBeatP);   // los filos laten con tu pulso
-  } else if (m == 1) {                            // casco y coleta: la misma perla que la carcasa (la cara es la máscara negra)
+  } else if (m == 1) {                            // casco y coleta: la misma perla que la carcasa
+    // la abertura del visor se recorta aquí, por píxel (F < 0 = hueco; el vidrio va 3,5 mm por dentro): canto nítido,
+    // con su bisel en sombra y el mismo filo de luz que las juntas del cuerpo
+    float Fh = vF.x;
+    if (Fh < 0.0) discard;
     vec3 alb = mix(vec3(0.80, 0.79, 0.80), vec3(0.72, 0.76, 0.84), fres * 0.8);
     float so = mix(0.30, 1.0, ao);
     col = min(envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, RSHELL) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so, vec3(1.08));
+    float aw = fwidth(Fh) + 1e-5;
+    float bev = 1.0 - smoothstep(0.0, 0.0045, Fh);
+    col *= 1.0 - 0.72 * bev * bev;
+    float hl = smoothstep(0.0012 - aw, 0.0012 + aw, Fh) * (1.0 - smoothstep(0.0026 - aw, 0.0026 + aw, Fh)) * vF.z;
+    col += mix(uZone, uHrCol, 0.5 * step(1.0, uBpm)) * uGlow * hl * 0.8 * (1.0 + 0.9 * uBeatP);
   } else if (m == 3) {                            // coletero: metal champán
     vec3 f0 = vec3(0.92, 0.70, 0.52);
     col = min(envCol(R, 0.2) * (f0 + (1.0 - f0) * fres) * 1.1, vec3(1.0));
   } else {                                        // máscara: vidrio negro; dentro, las ondas de la voz
-    vec3 glass = envCol(R, 0.04) * (0.05 + 0.95 * fres) + envCol(R, 0.4) * 0.02;
+    // (reflejo satinado, no de espejo: con el visor curvo, las hojas de luz y el suelo se dibujaban dentro como si hubiera algo detrás del vidrio)
+    vec3 glass = envCol(R, 0.10) * (0.05 + 0.95 * fres) * 0.9 + envCol(R, 0.5) * 0.03;
     vec2 p = vec2(vUvM.x * 2.0 - 1.0, vUvM.y * 2.0 - 1.0) - uLook * vec2(0.16, 0.10);
     float cy = 0.22, scr = 0.0;
     float quiet = (1.0 - uTalk) * (1.0 - uDigitK);
     // en silencio: una línea fina que respira (y «parpadea»)
-    float ln = (1.0 - smoothstep(0.010, 0.026, abs(p.y - cy))) * (1.0 - smoothstep(0.40, 0.56, abs(p.x)));
-    scr += ln * (0.50 + 0.22 * sin(uTime * 1.3)) * quiet * (1.0 - uBlink);
+    // expresión, sin rasgos de persona: contenta, la línea se parte en dos arcos (∩ ∩); con el esfuerzo se concentra
+    // (los extremos de dentro bajan un poco y se acorta)
+    float ax = abs(p.x), hs = uSmile, arc = (ax - 0.25) / 0.17;
+    float yl = cy + hs * 0.085 * (1.0 - arc * arc) - uEffort * (1.0 - hs) * 0.040 * (1.0 - smoothstep(0.0, 0.45, ax));
+    float gap = 1.0 - hs * (1.0 - smoothstep(0.05, 0.09, ax));
+    float ends = 1.0 - smoothstep(mix(0.40 - 0.05 * uEffort, 0.36, hs), mix(0.56 - 0.07 * uEffort, 0.43, hs), ax);
+    float ln = (1.0 - smoothstep(0.010 + 0.006 * hs, 0.026 + 0.010 * hs, abs(p.y - yl))) * ends * gap;
+    scr += ln * (0.50 + 0.22 * sin(uTime * 1.3) + 0.45 * hs) * quiet * (1.0 - uBlink * (1.0 - hs));
     // hablando: ondas de voz (barras simétricas, más altas en el centro, que siguen el volumen real)
     float x = p.x / 0.60;
     if (abs(x) < 1.0) {
@@ -186,6 +214,17 @@ void main() {
     }
     // cuenta atrás: 3 · 2 · 1 en grande
     scr += digit(vec2(p.x / 0.26, (p.y - cy) / 0.40), uDigit) * uDigitK;
+    // cambio de tramo: la velocidad nueva en grande («12,5»), un par de segundos
+    if (uSpdK > 0.003) {
+      float gw = 0.205, two = step(0.0, uSpd.x), sp = 0.0;
+      vec2 q = vec2(p.x, (p.y - cy) / 0.42);
+      float x1 = mix(-0.19, -0.06, two);
+      if (two > 0.5) sp = max(sp, seg7(vec2((q.x + 0.36) / gw, q.y), int(uSpd.x + 0.5)));
+      sp = max(sp, seg7(vec2((q.x - x1) / gw, q.y), int(uSpd.y + 0.5)));
+      sp = max(sp, seg(vec2((q.x - x1 - 0.18) / gw, q.y), vec2(0.0, -0.80), vec2(-0.14, -1.16), 0.15));     // la coma
+      sp = max(sp, seg7(vec2((q.x - x1 - 0.36) / gw, q.y), int(uSpd.z + 0.5)));
+      scr = mix(scr, sp, uSpdK);
+    }
     col = glass + mix(uVozCol, uZone, 0.30) * scr * 2.6;
   }
   gl_FragColor = vec4(col, 1.0);
@@ -197,18 +236,26 @@ const sstep = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a)
 
 export async function createBody(ctx, { base, ENV, U }) {
   const { THREE } = ctx;
-  const r = await fetch(base + 'lucia4.bin');
-  if (!r.ok) throw new Error('lucia: no se pudo cargar lucia4.bin');
+  const r = await fetch(base + 'lucia5.bin');
+  if (!r.ok) throw new Error('lucia: no se pudo cargar lucia5.bin');
   const buf = await r.arrayBuffer();
   const dv = new DataView(buf); const hl = dv.getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
   const off = 4 + hl, n = head.count, st = head.stride;
-  const pos = new Float32Array(n * 3), nor = new Int8Array(n * 3), si = new Uint16Array(n * 4), sw = new Uint8Array(n * 4), aF = new Float32Array(n * 4), aU = new Float32Array(n * 3);
+  const oct = head.nrm === 'oct24';      // normal octaédrica de 12 + 12 bits (lucia5.bin); antes, 8 bits por eje
+  const pos = new Float32Array(n * 3), nor = oct ? new Float32Array(n * 3) : new Int8Array(n * 3), si = new Uint16Array(n * 4), sw = new Uint8Array(n * 4), aF = new Float32Array(n * 4), aU = new Float32Array(n * 3);
   const d = new DataView(buf, off, n * st);
   for (let i = 0; i < n; i++) {
     const o = i * st;
     pos[i * 3] = d.getFloat32(o, true); pos[i * 3 + 1] = d.getFloat32(o + 4, true); pos[i * 3 + 2] = d.getFloat32(o + 8, true);
-    nor[i * 3] = d.getInt8(o + 12); nor[i * 3 + 1] = d.getInt8(o + 13); nor[i * 3 + 2] = d.getInt8(o + 14);
+    if (oct) {
+      const b0 = d.getUint8(o + 12), b1 = d.getUint8(o + 13), b2 = d.getUint8(o + 14);
+      let nx = ((b0 | ((b1 & 15) << 8)) / 4095) * 2 - 1, ny = (((b1 >> 4) | (b2 << 4)) / 4095) * 2 - 1;
+      const nz = 1 - Math.abs(nx) - Math.abs(ny), t = Math.max(-nz, 0);
+      nx += nx >= 0 ? -t : t; ny += ny >= 0 ? -t : t;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = nz / l;
+    } else { nor[i * 3] = d.getInt8(o + 12); nor[i * 3 + 1] = d.getInt8(o + 13); nor[i * 3 + 2] = d.getInt8(o + 14); }
     aU[i * 3 + 2] = d.getUint8(o + 15);
     for (let k = 0; k < 4; k++) { si[i * 4 + k] = d.getUint8(o + 16 + k); sw[i * 4 + k] = d.getUint8(o + 20 + k); }
     aF[i * 4] = (d.getInt16(o + 24, true) / 32767) * head.fScale; aF[i * 4 + 1] = head.kit ? (d.getUint16(o + 26, true) / 65535) * head.pScale : 0;
@@ -217,7 +264,7 @@ export async function createBody(ctx, { base, ENV, U }) {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, true));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3, !oct));
   g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4, true));
   g.setAttribute('aF', new THREE.BufferAttribute(aF, 4));
@@ -246,6 +293,8 @@ export async function createBody(ctx, { base, ENV, U }) {
     fragmentShader: FRAG.replace('ENV_CHUNK', ENV).replace('OUTPUT_CHUNK', ctx.shaders.OUTPUT),
   }));
   mesh.frustumCulled = false;
+  // (Probada el 2 dic 2026 una sombra del cuerpo proyectada sobre la banda —el mismo cuerpo aplastado, mezclado con «mínimo»—:
+  //  no se distingue, la banda es casi negra. No compensa otra pasada del cuerpo; se quitó.)
   mesh.add(rig);
   mesh.bind(skeleton, new THREE.Matrix4());
 
@@ -386,14 +435,18 @@ export async function createBody(ctx, { base, ENV, U }) {
     const open = o.k * Math.max(1 - run, (o.lift || 0) * (o.liftOpen ?? 1));
     if (open > 0.01) { const M = clips.idle.mean; for (const i of FINGERS) { tq.set(M[i * 4], M[i * 4 + 1], M[i * 4 + 2], M[i * 4 + 3]); bones[i].quaternion.slerp(tq, open); } }
     for (const a of ARMS) {
-      const L = o.lift || 0;
+      const L = o.lift || 0, D = o.drop || 0;
       const g = (a.side > 0 ? o.gl || 0 : o.gr || 0) * (1 - L), sw = (1 - 0.9 * Math.max(g, o.calm || 0)) * (1 - L);
-      const ph = o.phase + (a.side > 0 ? 0 : 0.012), amp = A * (a.side > 0 ? 1 : 0.94) * sw;
+      // (nadie bracea igual dos veces: la amplitud respira despacio, cada brazo a su aire)
+      const tt = o.time || 0, wob = 1 + 0.07 * Math.sin(tt * 0.83 + a.side) + 0.045 * Math.sin(tt * 0.47 + 2.1 * a.side);
+      const ph = o.phase + (a.side > 0 ? 0 : 0.012), amp = A * (a.side > 0 ? 1 : 0.94) * sw * wob * (1 - 0.85 * D);
       const s1 = Math.cos(tau * ph) * a.side, s2 = Math.cos(tau * (ph - 0.035)) * a.side, s3 = Math.cos(tau * (ph - 0.09)) * a.side;
       // con un gesto en marcha el brazo va a una pose de reposo (codo a noventa junto al cuerpo) y el gesto gira desde ahí
       const th = mix(th0 + amp * s1, -38, g), fl = mix(f0 + fA * s2 * sw + f2 * Math.cos(2 * tau * ph), 89, g);
       let ab = mix(abd, 30, g), yw = mix(yaw0 + yawA * s1 * sw, 0, g), thA = th, flA = fl;
       if (L > 0.001) { thA = mix(th, 6, L); flA = mix(fl, o.liftFlex ?? 12, L); ab = mix(ab, o.liftAng ?? 150, L); yw = mix(yw, 0, L); }
+      // soltar los brazos: cuelgan casi rectos y se sacuden (lo que hace una corredora al empezar a recuperar)
+      if (D > 0.001) { thA = mix(thA, 3 + 5 * Math.sin(tt * 13 + a.side), D); flA = mix(flA, 14 + 9 * Math.sin(tt * 15 + 1.3 * a.side), D); ab = mix(ab, 11, D); }
       rZ.setFromAxisAngle(ZA, -a.side * yw * D2R); rY.setFromAxisAngle(YA, -a.side * ab * D2R);
       rS.copy(rZ).multiply(rY);
       // brazo
@@ -409,14 +462,18 @@ export async function createBody(ctx, { base, ENV, U }) {
   }
   const feet = [[0, 0, 0, 0], [0, 0, 0, 0]];
   const v3 = new THREE.Vector3();
-  let tIdle = 0;
+  let tIdle = 0, runState = null, runK = 0;
 
   /**
    * s = { v (km/h), phase (0..1 zancada), dt, talk (0..1 gesto al hablar), level (0..1 voz), nod (grados), bounce }
    */
   function update(s) {
     const v = s.v;
-    const w = sstep(0.25, 2.2, v), r1 = sstep(5.8, 7.6, v), r2 = sstep(8.8, 13.2, v);
+    // andar o trotar: nadie hace «medio paso, media zancada». Se cambia de golpe (a trotar por encima de 6,6 km/h, a andar
+    // por debajo de 6,2) y el fundido dura un cuarto de segundo, lo que tarda un paso.
+    if (runState == null) runState = v > 6.4; else if (!runState && v > 6.6) runState = true; else if (runState && v < 6.2) runState = false;
+    runK += ((runState ? 1 : 0) - runK) * (1 - Math.exp(-(s.dt || 0.016) * 9));
+    const w = sstep(0.25, 2.2, v), r1 = runK, r2 = sstep(8.8, 13.2, v);
     const amp = 0.52 + 0.36 * sstep(7.0, 12.5, v);       // trote suave = zancada corta; se abre al acelerar
     const ampT = 0.22 + 0.06 * sstep(8.0, 12.0, v);      // el pecho gira poco (los clips lo retuercen ±40°)
     tIdle += s.dt;
@@ -451,7 +508,8 @@ export async function createBody(ctx, { base, ENV, U }) {
       // (un gesto de un brazo lo lleva a su pose de reposo; uno de los dos brazos solo acorta el braceo, sin sacarlos de sitio)
       const gr = gw > 0.001 && RIGHT.has(g.kind) ? gw * 0.85 : 0, calm = gw > 0.001 && BOTH.has(g.kind) ? gw * 0.55 : 0;
       const lf = s.lift || 0;
-      arms({ k: Math.max(w, lf), phase: s.phase, v, run: r1, gl: 0, gr: Math.max(gr, s.raise || 0), calm, lift: lf, liftAng: s.liftAng, liftFlex: s.liftFlex, liftOpen: s.liftOpen });
+      arms({ k: Math.max(w, lf), phase: s.phase, v, run: r1, gl: 0, gr: Math.max(gr, s.raise || 0), calm, lift: lf, liftAng: s.liftAng, liftFlex: s.liftFlex, liftOpen: s.liftOpen, drop: s.drop || 0, time: s.time || 0 });
+      if (s.drop > 0.01) { fingers('l', 31, s.drop); fingers('r', 31, s.drop); }
       if (lf > 0.001) { turn('spine_03', XA, -6 * lf); turn('spine_02', XA, -3 * lf); turn('clavicle_l', YA, -7 * lf); turn('clavicle_r', YA, 7 * lf); }
     } else {
       const tuck = (s.tuck ?? 1) * (11 * wJog + 9 * wSpr + 3 * wWalk);
@@ -466,7 +524,19 @@ export async function createBody(ctx, { base, ENV, U }) {
       turn('spine_03', XA, -k * (0.5 + 0.5 * br)); turn('clavicle_l', YA, -k * 0.9 * (0.5 + 0.5 * br)); turn('clavicle_r', YA, k * 0.9 * (0.5 + 0.5 * br));
       turn('neck_01', XA, 5 * ef * ef); turn('spine_02', XA, 3 * ef * ef);
     }
-    if (gw > 0.001) gesture(g.kind, gw, g.t || 0);
+    // en pausa, con la cinta ya parada: en jarras (los puños a la cintura y los codos fuera), como quien recupera
+    const rp = s.rest || 0;
+    if (rp > 0.001) {
+      const q = REST_ARM;
+      toMean(GEST_ARM_R, rp); toMean(GEST_ARM_L, rp);
+      turn('upperarm_r', XA, q[0] * rp); turn('upperarm_r', YA, q[1] * rp); turn('upperarm_r', ZA, q[2] * rp);
+      turn('lowerarm_r', XA, q[3] * rp); turn('lowerarm_r', YA, q[4] * rp); turn('lowerarm_r', ZA, q[5] * rp);
+      turn('upperarm_l', XA, q[6] * rp); turn('upperarm_l', YA, q[7] * rp); turn('upperarm_l', ZA, q[8] * rp);
+      turn('lowerarm_l', XA, q[9] * rp); turn('lowerarm_l', YA, q[10] * rp); turn('lowerarm_l', ZA, q[11] * rp);
+    }
+    if (gw > 0.001) gesture(g.kind, gw, g.t || 0, g.n || 0);
+    // cuenta atrás: el número, también con los dedos
+    if (s.raise > 0.2 && s.count >= 1 && s.count <= 3) fingers('r', NUM[s.count], Math.min(1, (s.raise - 0.2) * 2.2));
     // cabeceo al hablar
     if (s.nod) turn('Head', XA, s.nod);
     // te mira: gira un poco el cuello y la cabeza hacia donde estás (grados; + = hacia su izquierda, que es tu derecha)
@@ -482,7 +552,28 @@ export async function createBody(ctx, { base, ENV, U }) {
     }
     if ((globalThis.__LUCIA_FEET ?? 1) > 0) plantFeet(s);
   }
-  const RIGHT = new Set(['sube', 'baja', 'animo', 'bien', 'agua']), BOTH = new Set(['pecho', 'calma', 'brazos']);
+  const RIGHT = new Set(['sube', 'baja', 'animo', 'bien', 'agua', 'hola', 'dedos', 'pulgar', 'cabeza']), BOTH = new Set(['pecho', 'calma', 'brazos']);
+  // dedos de cada mano: pulgar, índice, corazón, anular, meñique (cada uno con sus falanges)
+  const HAND = {};
+  for (const sd of ['l', 'r']) HAND[sd] = ['thumb', 'index', 'middle', 'ring', 'pinky'].map((f) => ['01', '02', '03'].map((k) => byName[`${f}_${k}_${sd}`]).filter((i) => i != null));
+  /** Pone la mano: bits = qué dedos van estirados (1 pulgar, 2 índice, 4 corazón, 8 anular, 16 meñique); el resto, en puño. */
+  function fingers(sd, bits, wgt) {
+    if (wgt <= 0.001) return;
+    const fist = clips.jog.mean;
+    HAND[sd].forEach((list, f) => {
+      const src = bits & (1 << f) ? restQ : fist;
+      for (const i of list) { tq.set(src[i * 4], src[i * 4 + 1], src[i * 4 + 2], src[i * 4 + 3]); bones[i].quaternion.slerp(tq, wgt); }
+    });
+  }
+  /** Lleva unos huesos a su postura media del trote (peso w): así un gesto de precisión sale igual andando que esprintando. */
+  const GEST_ARM_L = ['upperarm_l', 'lowerarm_l', 'hand_l'].map((n) => byName[n]).filter((i) => i != null);
+  const REST_ARM = [22, -16, 36, 28, 2, 36, 38, -4, 4, 24, 8, -28];     // brazo derecho e izquierdo (buscados midiendo el puño contra la cadera)
+  const GEST_ARM_R = ['upperarm_r', 'lowerarm_r', 'hand_r'].map((n) => byName[n]).filter((i) => i != null);
+  function toMean(list, wgt) {
+    const M = clips.jog.mean;
+    for (const i of list) { tq.set(M[i * 4], M[i * 4 + 1], M[i * 4 + 2], M[i * 4 + 3]); bones[i].quaternion.slerp(tq, wgt); }
+  }
+  const NUM = [0, 2, 6, 14, 30, 31];             // 1 = índice · 2 = índice y corazón · 3 · 4 · 5 = mano abierta
   function overlayMean(list, wgt) {
     const M = clips.jog.mean;
     for (const k of list) {
@@ -496,7 +587,7 @@ export async function createBody(ctx, { base, ENV, U }) {
    * Gestos CON SENTIDO: Lucía hace lo que dice. Giros sobre los ejes del esqueleto (X lateral, Y delante-atrás, Z vertical),
    * w = cuánto (0..1, entra y sale suave), t = segundos desde que empezó la frase.
    */
-  function gesture(kind, w, t) {
+  function gesture(kind, w, t, n) {
     const pump = Math.sin(t * 6.5), up = Math.max(0, pump);
     switch (kind) {
       case 'pecho':    // «relaja los hombros y abre el pecho»: hombros atrás y abajo, pecho arriba, brazos algo abiertos
@@ -522,6 +613,21 @@ export async function createBody(ctx, { base, ENV, U }) {
         turn('upperarm_l', XA, (-28 + 10 * up) * w); turn('upperarm_r', XA, (-28 + 10 * up) * w); turn('lowerarm_l', XA, 14 * w); turn('lowerarm_r', XA, 14 * w); break;
       case 'duda':     // «¿cómo vas?»: ladea la cabeza
         turn('Head', YA, 11 * w); turn('neck_01', ZA, 6 * w); break;
+      case 'hola':     // saludo al empezar: brazo arriba, mano abierta, y la mueve a un lado y a otro
+        turn('upperarm_r', XA, -70 * w); turn('upperarm_r', YA, 26 * w); turn('lowerarm_r', XA, -52 * w);
+        turn('lowerarm_r', YA, 17 * Math.sin(t * 9.5) * w); fingers('r', 31, w); break;
+      case 'dedos':    // «repetición tres», «escalón dos»: el número con los dedos (hasta cinco)
+        turn('upperarm_r', XA, -52 * w); turn('upperarm_r', YA, 34 * w); turn('lowerarm_r', XA, -30 * w);
+        if (n >= 1 && n <= 5) fingers('r', NUM[n], w); break;
+      case 'pulgar':   // «vas bien», «en tu zona»: pulgar arriba
+        // el brazo como al correr pero quieto y por delante: el puño queda con el pulgar arriba, a la altura del pecho
+        turn('upperarm_r', XA, (-50 - 4 * up) * w); turn('upperarm_r', YA, -4 * w); turn('lowerarm_r', XA, (-14 - 5 * up) * w); fingers('r', 1, w); break;
+      case 'cabeza':   // la cabeza manda: el índice a la sien
+        // (ángulos buscados midiendo la punta del índice contra la sien; el brazo parte de su postura media para que
+        //  salga igual andando que esprintando)
+        toMean(GEST_ARM_R, w);
+        turn('upperarm_r', XA, -49 * w); turn('upperarm_r', YA, 34 * w); turn('upperarm_r', ZA, 21 * w);
+        turn('lowerarm_r', XA, -58 * w); turn('lowerarm_r', YA, 8 * w); turn('lowerarm_r', ZA, -27 * w); fingers('r', 2, w); break;
       default: break;
     }
   }
@@ -612,5 +718,5 @@ export async function createBody(ctx, { base, ENV, U }) {
     });
     return feet;
   }
-  return { mesh, update, feetIn, head, clips, bones, byName };
+  return { mesh, update, feetIn, head, clips, bones, byName, get runK() { return runK; } };
 }

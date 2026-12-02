@@ -27,6 +27,7 @@ uniform vec4 uFoot[2];               // x, y, altura sobre la banda, –
 uniform vec3 uZoneA, uNext;          // color del tramo y del que viene
 uniform float uFront, uFrontW;       // hasta dónde ha llegado el color nuevo (y de la sala; viene del fondo) y lo ancho del paso
 uniform float uBurst, uTick;         // estallido del cambio de tramo (1 → 0) y pulso de cada número de la cuenta atrás
+uniform float uDim;                  // 1 = sala encendida; < 1 = en reposo (antes de empezar y en pausa)
 uniform float uScroll, uBeltZ, uGate, uSpeedK, uBeat, uGateY, uHot, uChase;   // uHot: cuánto aprieta el tramo (0..1); uChase: ola de luz con la música
 uniform vec4 uBelt;                  // semiancho, y mínima, y máxima, –
 varying vec3 vP, vW, vN, vLit;
@@ -36,7 +37,7 @@ vec3 zoneAt(float y) { return mix(uZoneA, uNext, smoothstep(uFront - uFrontW, uF
 void main() {
   int m = int(vMat + 0.5);
   vec3 zc = zoneAt(vP.y);
-  vec3 light = (vec3(vLit.r * 0.55) + zc * vLit.g) * 0.42 * (1.0 + 1.6 * uBurst);
+  vec3 light = (vec3(vLit.r * 0.55) + zc * vLit.g) * 0.42 * (1.0 + 1.6 * uBurst) * uDim;
   vec3 N = normalize(vN);
   vec3 V = normalize(cameraPosition - vW);
   float nv = clamp(dot(N, V), 0.0, 1.0);
@@ -63,7 +64,7 @@ void main() {
       }
     }
     float F = 0.045 + 0.955 * fres;
-    col += refl * F * 0.075;
+    col += refl * F * 0.075 * uDim;
     float far = length(vP.xy - uCamS.xy);
     col *= exp(-far * far * 0.0009);
   } else if (m == 1 || m == 6) {                         // metal de la cinta y tarima
@@ -98,6 +99,7 @@ void main() {
     // el frente del color nuevo brilla un poco más mientras pasa por cada luz; y en el cambio, todas al blanco un instante
     float edge = 1.0 - abs(smoothstep(uFront - uFrontW, uFront + uFrontW, vP.y) * 2.0 - 1.0);
     col += uNext * em * 0.9 * edge + mix(zc, vec3(1.0), 0.7) * em * 3.2 * uBurst;
+    col *= uDim;
     if (vP.z < 0.02 && abs(vP.x) > 0.9) {                // líneas del suelo: trazos que pasan a la velocidad de la cinta
       float d = fract((vP.y - uScroll * 1.0) / 1.88);
       col *= 0.35 + 2.2 * smoothstep(0.0, 0.08, d) * (1.0 - smoothstep(0.30, 0.42, d)) * uSpeedK;
@@ -149,7 +151,7 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
     uBlade: { value: blades.slice(0, NBL) }, uBladeK: { value: bladeK.slice(0, NBL) },
     uFoot: { value: [new THREE.Vector4(0, 0, 1, 0), new THREE.Vector4(0, 0, 1, 0)] },
     uScroll: { value: 0 }, uBeltZ: { value: bl.z }, uGate: { value: 0 }, uSpeedK: { value: 1 }, uBeat: { value: 0 }, uGateY: { value: -99 }, uHot: { value: 0 }, uChase: { value: 0 },
-    uZoneA: { value: new THREE.Color(1, 1, 1) }, uNext: { value: new THREE.Color(1, 1, 1) }, uFront: { value: 99 }, uFrontW: { value: 3 }, uBurst: { value: 0 }, uTick: { value: 0 },
+    uZoneA: { value: new THREE.Color(1, 1, 1) }, uNext: { value: new THREE.Color(1, 1, 1) }, uFront: { value: 99 }, uFrontW: { value: 3 }, uBurst: { value: 0 }, uTick: { value: 0 }, uDim: { value: 1 },
     uBelt: { value: new THREE.Vector4(bl.w / 2, bl.yc - bl.l / 2, bl.yc + bl.l / 2, 0) },
   };
   const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({
@@ -196,9 +198,11 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
       // música y tramo: cuánto aprieta (por zona), el bombo y la ola (una pasada cada dos tiempos)
       const hz = f.zone === 'sprint' ? 1 : f.zone === 'fast' ? 0.75 : f.zone === 'run' ? 0.3 : 0;
       hot += (((f.reducedMotion || f.status !== 'running') ? 0 : hz) - hot) * (1 - Math.exp(-f.dt * 1.2));
+      const party = s.party || 0;                           // final de la clase: la ola de luz a tope aunque el motor ya haya parado
       chase = (chase + f.dt * (Math.max(90, Math.min(190, f.bpm || 120)) / 120)) % 1;
-      U.uHot.value = hot; U.uChase.value = chase;
-      HU.uK.value = 0.05 * (1 + U.uBeat.value * (0.15 + 0.35 * hot));
+      U.uHot.value = Math.max(hot, party); U.uChase.value = chase;
+      const dim = s.dim ?? 1; U.uDim.value = dim;
+      HU.uK.value = 0.05 * dim * (1 + U.uBeat.value * (0.15 + 0.35 * Math.max(hot, party)));
       // el tramo que viene: su color entra por el fondo y avanza hacia ti luz a luz; en el cambio, el estallido
       U.uZoneA.value.copy(s.colNow); U.uNext.value.copy(s.colNext); U.uFront.value = s.front; U.uFrontW.value = s.frontW;
       U.uBurst.value = s.burst; U.uTick.value = s.tick;

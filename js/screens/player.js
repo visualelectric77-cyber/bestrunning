@@ -2941,8 +2941,10 @@ export function mount(el, { params = {}, query = {} } = {}) {
       update(engine.getState());
       ensureCoach();
       runCountdown(() => { engine.start(); startHead(); });
-      // Cabecera de apertura durante el 3-2-1 (un toque la salta); el lower third con la cuenta sigue visible
-      mo('intro', {
+      // Cabecera de apertura durante el 3-2-1 (un toque la salta); el lower third con la cuenta sigue visible.
+      // Con Lucía no sale: caía justo encima de su cara mientras cuenta 3-2-1 con los dedos, y el nombre de la clase, la
+      // duración y el perfil ya están en su marcador (arriba) y en el panel de abajo.
+      if (!luciaMk) mo('intro', {
         title: workout.title || 'Entrenamiento',
         kicker: CAT_NAMES[workout.category] || 'Clase',
         meta: `${engine.getState().segCount} tramos · ${fmt.clock(engine.getState().totalSec || workout.totalSec || 0)}`,

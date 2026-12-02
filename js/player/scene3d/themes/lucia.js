@@ -8,6 +8,7 @@ import { gaitParams, PARTS } from './lucia/gait.js';
 import { createBody } from './lucia/body.js';
 import { createRoom } from './lucia/room.js';
 import { worldUrl } from './kit/world.js';
+import { LOGO } from '../../../ui/intro-logo.js';
 
 export const meta = {
   id: 'lucia',
@@ -63,7 +64,9 @@ vec2 envRG(vec3 d, float rough) {
   vec2 b = texture2D(uEnv, vec2(uv.x * 0.5, 0.5 + uv.y * 0.25)).rg;                 // medio
   vec2 c = texture2D(uEnv, vec2(0.5 + uv.x * 0.25, 0.5 + uv.y * 0.125)).rg;         // difuso (irradiancia)
   a = a * a * uEnvGain; b = b * b * uEnvGain; c = c * c * uEnvGain;
-  float t = clamp(rough * 2.0, 0.0, 2.0);
+  // por debajo del horizonte el panorama son las líneas finas del suelo y de la cinta: reflejadas nítidas sobre una pieza
+  // curva (el mentón del casco, un muslo) se leían como costuras o vetas; ahí el reflejo va siempre desenfocado
+  float t = clamp(max(rough, 0.5 * smoothstep(0.10, -0.30, d.y)) * 2.0, 0.0, 2.0);
   return t < 1.0 ? mix(a, b, t) : mix(b, c, t - 1.0);
 }
 vec3 envCol(vec3 d, float rough) { vec2 e = envRG(d, rough); return vec3(e.r * uWhiteK) + uZone * (e.g * uZoneK); }
@@ -189,7 +192,8 @@ export async function createTheme(ctx) {
     ...envU,
     uGlow: { value: 1.5 }, uTime: { value: 0 }, uLevel: { value: 0 }, uBpm: { value: 0 }, uHrPh: { value: 0 }, uBeatP: { value: 0 }, uEffort: { value: 0 }, uBreath: { value: 0 },
     uHrCol: { value: new THREE.Color('#30D158') }, uTalk: { value: 0 }, uDigit: { value: 3 }, uDigitK: { value: 0 }, uBlink: { value: 0 },
-    uBars: { value: new Float32Array(BARS) }, uVozCol: { value: new THREE.Color(0.85, 0.95, 1.0) }, uLook: { value: new THREE.Vector2() },
+    uBars: { value: new Float32Array(BARS) }, uVozCol: { value: new THREE.Color(0.85, 0.95, 1.0) }, uLook: { value: new THREE.Vector2() }, uSmile: { value: 0 },
+    uIgnite: { value: 0 }, uSpd: { value: new THREE.Vector3(-1, 0, 0) }, uSpdK: { value: 0 },
   };
   // el cuerpo: malla con esqueleto y animaciones (body.js)
   const body = await createBody(ctx, { base: B, ENV, U: charU });
@@ -224,11 +228,96 @@ export async function createTheme(ctx) {
     return { dur, env, rate };
   }
 
-  // la marca, en la consola de la cinta (texto del núcleo: versalitas de retransmisión)
+  // CONSOLA de la cinta: una pieza de vidrio negro de cantos redondos, inclinada hacia ella, con el LOGOTIPO OFICIAL de la
+  // app («Curva», la misma geometría que js/ui/wordmark.js) encendido en el frente y un filo de luz del tramo arriba.
+  // Envuelve la placa pequeña de la sala horneada (no hay que volver a hornear).
+  const conU = { ...envU, uLogo: { value: null }, uK: { value: 1 }, uEdge: { value: 0 } };
   try {
-    const mark = ctx.textPlane('RITMUP', { size: 72, weight: 800, tracking: 0.34, height: 0.030, intensity: 0.85, pad: 0.2 });
-    mark.position.set(0, BELT_Z + 0.806, 0.952); mark.renderOrder = 6; root.add(mark);
-  } catch { /* sin texto: la consola se queda con sus filos */ }
+    const [vx, vy, vw, vh] = LOGO.viewBox, CW = 1024, CH = Math.round(CW * vh / vw);
+    const cv = document.createElement('canvas'); cv.width = CW; cv.height = CH;
+    const g2 = cv.getContext('2d'); g2.translate(CW * 0.04, CH * 0.04); g2.scale(0.92 * CW / vw, 0.92 * CW / vw); g2.translate(-vx, -vy);      // con margen transparente
+    g2.fillStyle = '#ffffff'; g2.fill(new Path2D(LOGO.r.white), 'evenodd');
+    g2.fillStyle = LOGO.ember; g2.fill(new Path2D(LOGO.r.ember));
+    g2.fillStyle = '#ffffff';
+    for (const l of LOGO.letters) { g2.save(); g2.translate(l.x, 0); g2.fill(new Path2D(l.d), 'evenodd'); g2.restore(); }
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8; tex.generateMipmaps = true;
+    conU.uLogo.value = tex;
+    const W2 = 0.195, H2 = 0.058, RR = 0.024, sh = new THREE.Shape();
+    sh.moveTo(-W2 + RR, -H2); sh.lineTo(W2 - RR, -H2); sh.quadraticCurveTo(W2, -H2, W2, -H2 + RR); sh.lineTo(W2, H2 - RR);
+    sh.quadraticCurveTo(W2, H2, W2 - RR, H2); sh.lineTo(-W2 + RR, H2); sh.quadraticCurveTo(-W2, H2, -W2, H2 - RR); sh.lineTo(-W2, -H2 + RR); sh.quadraticCurveTo(-W2, -H2, -W2 + RR, -H2);
+    const cg = new THREE.ExtrudeGeometry(sh, { depth: 0.044, bevelEnabled: true, bevelThickness: 0.007, bevelSize: 0.007, bevelSegments: 4, curveSegments: 10 });
+    cg.translate(0, 0, -0.022);
+    const con = new THREE.Mesh(cg, new THREE.ShaderMaterial({
+      uniforms: conU,
+      vertexShader: 'varying vec3 vN, vW, vL; void main() { vL = position; vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: `precision highp float; ${ENV}
+        uniform sampler2D uLogo; uniform float uK, uEdge; varying vec3 vN, vW, vL;
+        void main() {
+          vec3 N = normalize(vN), V = normalize(cameraPosition - vW), R = reflect(-V, N);
+          float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0);
+          vec3 col = envCol(R, 0.22) * (0.045 + 0.955 * fres) * 0.85 + envCol(N, 1.0) * 0.010;
+          float front = smoothstep(0.019, 0.0215, vL.z);
+          // el logotipo: 25 cm de ancho, centrado (un pelo por encima del centro por la «p»)
+          vec2 uv = vec2(vL.x / 0.272 + 0.5, 0.5 + (vL.y - 0.003) / (0.272 * ${(vh / vw).toFixed(5)}));
+          vec4 lg = texture2D(uLogo, clamp(uv, 0.0, 1.0));      // (sin condicional: en el borde elegía mal el nivel de detalle y dibujaba un marco)
+          col += lg.rgb * lg.a * front * (0.50 + 0.35 * uK);
+          // filo de luz del tramo en el canto de arriba, y un pulso en cada cambio
+          float top = smoothstep(0.053, 0.0575, vL.y) * (1.0 - smoothstep(0.150, 0.170, abs(vL.x)));
+          col += uZone * top * (1.3 + 2.2 * uEdge) * uK;
+          gl_FragColor = vec4(col, 1.0); ${ctx.shaders.OUTPUT}
+        }`,
+    }));
+    con.position.set(0, BELT_Z + 0.805, 0.9365); con.rotation.x = -0.10; con.renderOrder = 2; root.add(con);
+  } catch (e) { console.warn('lucia: consola', e?.message || e); }
+
+  // ESTELAS del modo sprint: de las manos y los pies sale una cinta de luz que se va hacia atrás a la velocidad de la
+  // banda (como si ella avanzara y la luz se quedara en el aire). Solo en los tramos rápidos; nunca con «reducir movimiento».
+  const TRN = 30, trails = [];
+  const trU = { uCol: { value: zone }, uK: { value: 0 } };
+  try {
+    const tmat = new THREE.ShaderMaterial({
+      uniforms: trU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      vertexShader: 'attribute vec2 aA; varying vec2 vA; void main() { vA = aA; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform vec3 uCol; uniform float uK; varying vec2 vA;
+        void main() { float e = 1.0 - vA.y * vA.y; gl_FragColor = vec4(mix(uCol, vec3(1.0), 0.35 * vA.x) * vA.x * e * e * uK * 1.9, 1.0); ${ctx.shaders.OUTPUT} }`,
+    });
+    for (const [bn, w0] of [['hand_l', 0.011], ['hand_r', 0.011], ['ball_l', 0.015], ['ball_r', 0.015]]) {
+      const bi = body.byName[bn]; if (bi == null) continue;
+      const pos = new Float32Array(TRN * 6), aA = new Float32Array(TRN * 4), idx = [];
+      for (let i = 0; i < TRN; i++) { const u = i / (TRN - 1), a = Math.pow(1 - u, 2.0) * Math.min(1, i / 3); aA.set([a, -1, a, 1], i * 4); }
+      for (let i = 0; i < TRN - 1; i++) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+      const tg = new THREE.BufferGeometry();
+      const pa = new THREE.BufferAttribute(pos, 3); pa.setUsage(THREE.DynamicDrawUsage);
+      tg.setAttribute('position', pa); tg.setAttribute('aA', new THREE.BufferAttribute(aA, 2)); tg.setIndex(idx);
+      const tm = new THREE.Mesh(tg, tmat); tm.frustumCulled = false; tm.renderOrder = 7; tm.visible = false; root.add(tm);
+      trails.push({ bone: body.bones[bi], pts: new Float32Array(TRN * 3), pos, pa, mesh: tm, w0, on: false });
+    }
+  } catch (e) { console.warn('lucia: estelas', e?.message || e); }
+  const trP = new THREE.Vector3(), trD = new THREE.Vector3(), trC = new THREE.Vector3(), trS = new THREE.Vector3();
+  function updateTrails(k, vms, dt) {
+    trU.uK.value = k;
+    for (const t of trails) {
+      const vis = k > 0.02; t.mesh.visible = vis;
+      if (!vis) { t.on = false; continue; }
+      trP.setFromMatrixPosition(t.bone.matrixWorld); root.worldToLocal(trP);
+      const P = t.pts;
+      if (!t.on) { for (let i = 0; i < TRN; i++) { P[i * 3] = trP.x; P[i * 3 + 1] = trP.y; P[i * 3 + 2] = trP.z; } t.on = true; }
+      else {
+        for (let i = TRN - 1; i > 0; i--) { P[i * 3] = P[i * 3 - 3]; P[i * 3 + 1] = P[i * 3 - 2]; P[i * 3 + 2] = P[i * 3 - 1] - vms * dt * 0.8; }
+        P[0] = trP.x; P[1] = trP.y; P[2] = trP.z;
+      }
+      trC.copy(ctx.camera.position); root.worldToLocal(trC);
+      for (let i = 0; i < TRN; i++) {
+        const a = Math.max(0, i - 1) * 3, b = Math.min(TRN - 1, i + 1) * 3, o = i * 3;
+        trD.set(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]);
+        trS.set(trC.x - P[o], trC.y - P[o + 1], trC.z - P[o + 2]).cross(trD);
+        const l = trS.length() || 1, w = t.w0 * (1 - 0.6 * i / (TRN - 1)) / l;
+        t.pos[i * 6] = P[o] + trS.x * w; t.pos[i * 6 + 1] = P[o + 1] + trS.y * w; t.pos[i * 6 + 2] = P[o + 2] + trS.z * w;
+        t.pos[i * 6 + 3] = P[o] - trS.x * w; t.pos[i * 6 + 4] = P[o + 1] - trS.y * w; t.pos[i * 6 + 5] = P[o + 2] - trS.z * w;
+      }
+      t.pa.needsUpdate = true;
+    }
+  }
 
   // versión deportiva: el nombre en la cinturilla de la malla, como en una prenda de verdad (un rótulo pequeño cosido al
   // hueso de la cintura; solo si el cuerpo trae ropa)
@@ -248,18 +337,23 @@ export async function createTheme(ctx) {
   let v = 0, phase = 0.1, portrait = true, hudVersion = -1, started = false;
   let talk = 0, talkT = 0, voice = null, voiceT0 = 0, level = 0, nodPh = 0;
   let cd = 0, cdN = 3, cdHold = 0, gateFlash = 0, blinkT = 4.4, lookX = 0;
-  let gKind = 'talk', gW = 0, gPh = 0;
-  const gest = { kind: 'talk', w: 0, t: 0 };
+  let gKind = 'talk', gW = 0, gPh = 0, gNum = 0;
+  const gest = { kind: 'talk', w: 0, t: 0, n: 0 };
   // tu pulso (evento 'hr' { bpm, zone 1–5, max }): Lucía es tu avatar — marcador en el pecho, color de tu zona, respiración y cansancio
   const HRC = ['#64D2FF', '#64D2FF', '#30D158', '#FFD60A', '#FF9F0A', '#FF375F'].map((h) => new THREE.Color(h));
   const hr = { bpm: 0, target: 0, zone: 0, max: 0, ph: 0, effort: 0, breath: 0, st: '', stT: 0, was: '', wasT: 0, react: 99 };
   // gestos sin voz, solo cuando significan algo: tu pulso lleva un rato fuera de zona (o acaba de volver), respirar hondo
   // en la vuelta a la calma y celebrar al acabar. La voz manda siempre: si la coach habla, su gesto pasa por delante.
-  const auto = { kind: 'talk', t: 9, dur: 0 };
+  const auto = { kind: 'talk', t: 9, dur: 0 }; let autoN = 0;
   const fire = (kind, dur) => { if (auto.t < auto.dur) return false; auto.kind = kind; auto.t = 0; auto.dur = dur; return true; };
   const lift = { t: 9, dur: 0, ang: 150, flex: 12, open: 1, pump: 0, v: 0, next: 10, kind: 'breath' };
   const raiseArms = (o) => { if (lift.t < lift.dur) return; Object.assign(lift, { t: 0, pump: 0, ...o }); };
-  const look = { yaw: 0, pitch: 0 };
+  const look = { yaw: 0, pitch: 0, glance: 0, next: 38 };
+  // expresión de la máscara: contenta un par de segundos cuando te felicita, te saluda o acabáis
+  const mood = { hold: 0, k: 0, was: false, kind: '' };
+  const PRAISE = new Set(['bien', 'pulgar', 'hola']);
+  const ZI = { walk: 0, warmup: 1, cooldown: 1, jog: 2, run: 3, fast: 4, sprint: 5 };
+  const drop = { t: 9, dur: 0, v: 0, prev: null, wait: -1 };
   // tu cadencia real (evento 'cadence' { spm }, la mide el Apple Watch): Lucía pisa a tu ritmo; sin ella, la de la fórmula
   const cad = { spm: 0, at: -99, v: 0, k: 0 };
   // el color de la sala lo lleva el tema: el del tramo (colNow) y el del que viene (colNext), que entra por el fondo en los
@@ -305,10 +399,32 @@ export async function createTheme(ctx) {
     perfil: { p: [3.7, 1.1, 1.0], l: [0, 1.17, -0.15], fov: 46 },       // cuerpo entero de perfil, con una hoja de luz detrás; sin la barra de la cinta
     pies: { p: [2.7, 1.15, 0.7], l: [0, 0.34, 0.12], fov: 22 },        // de la rodilla al pie, desde arriba y de lado: se ve la banda y cada pisada
     tres: { p: [1.35, 1.62, 2.55], l: [-0.12, 1.60, 0], fov: 30 },     // tres cuartos de busto, dentro del pasillo de luces (sin la barra de la cinta por delante)
+    // PLANOS DE CINE (cámara en movimiento, no corte): `anim(u, out)` con u = 0..1 a lo largo del plano
+    // · entrada: al «¡Ya!» la cámara arranca baja y de lado y gira alrededor de ella hasta quedarse en el frontal de casa
+    //   (acaba exactamente ahí: no hay corte al terminar)
+    entrada: { free: true, anim(u, o) {
+      // (misma altura de encuadre que el frontal: arriba está el marcador y su cabeza no puede quedar debajo)
+      const e = 1 - Math.pow(1 - u, 2.4), th = 1.0 * (1 - e), R = camB.p.z * (0.90 + 0.10 * e);
+      o.p.set(Math.sin(th) * R, camB.p.y - 0.22 * (1 - e), Math.cos(th) * R);
+      o.l.set(camB.l.x * e, camB.l.y + 0.06 * (1 - e), camB.l.z * e); o.fov = camB.fov || 29.5;
+    } },
+    // · final: al acabar, sale del frontal y gira despacio hacia un contrapicado de tres cuartos, con los puños arriba
+    final: { free: true, anim(u, o) {
+      const e = u * u * (3 - 2 * u), th = -0.62 * e, R = camB.p.z + (3.25 - camB.p.z) * e;
+      o.p.set(Math.sin(th) * R, camB.p.y + (0.80 - camB.p.y) * e, Math.cos(th) * R);
+      o.l.set(0, camB.l.y + (1.52 - camB.l.y) * e, 0); o.fov = (camB.fov || 29.5) + (33 - (camB.fov || 29.5)) * e;
+    } },
   };
-  const shot = { name: null, want: null, hold: 0, until: 0, wait: 0, now: false, prevBeat: 0, on: true, idle: 0, turn: 0, rm: false };
+  const shotO = { p: new THREE.Vector3(), l: new THREE.Vector3(), fov: 30 };
+  const shot = { name: null, want: null, hold: 0, until: 0, wait: 0, now: false, prevBeat: 0, on: true, idle: 0, turn: 0, rm: false, gate: false, last: -99 };
+  // MOMENTOS DE LA CLASE (sin objetos nuevos: lo cuentan las luces y ella). Antes de empezar y en pausa la sala queda EN
+  // REPOSO: luces bajas que respiran despacio; al arrancar o reanudar despiertan con un estallido. En pausa, cuando la cinta
+  // ya está parada, Lucía se pone en jarras y recupera. Al acabar (el marcador se retira y deja sitio): puños arriba, sonrisa, y la sala late con cada golpe de puño.
+  const rest = { k: 0, was: null, pose: 0, party: 0 };
+  // MODO SPRINT (los tramos rápidos encienden a Lucía) y la VELOCIDAD NUEVA en el visor al cambiar de tramo
+  const ign = { k: 0 }, spd = { t: 9, dur: 2.6 };
   const shotsOn = () => !shot.rm && (globalThis.__LUCIA_SHOTS != null ? globalThis.__LUCIA_SHOTS > 0 : shot.on);
-  const askShot = (name, hold, now = false) => { if (!shotsOn() || !SHOTS[name]) return; shot.want = name; shot.hold = hold; shot.wait = 0; shot.now = now; };
+  const askShot = (name, hold, now = false, dur = hold) => { if (!shotsOn() || !SHOTS[name]) return; shot.want = name; shot.hold = hold; shot.dur = dur; shot.wait = 0; shot.now = now; };
   frameCamera(); rig.snap();
 
   const inst = {
@@ -327,6 +443,7 @@ export async function createTheme(ctx) {
       const rate = target > v ? 1.6 : 2.6;
       v += clamp(target - v, -rate * dt, rate * dt);
       gaitParams(v, P);
+      { const rk = body.runK; P.cad = (72 + 8.5 * v) * (1 - rk) + clamp(132 + 3.7 * v, 150, 196) * rk; P.T = 120 / Math.max(60, P.cad); }   // andar o trotar, sin término medio
       // … y si el reloj está midiendo tus pasos, su zancada es la tuya (la fórmula sube la cadencia con la velocidad; tú
       // puedes llevar la misma a 8 que a 13 km/h). Solo con lectura reciente y creíble; entra y sale sin saltos.
       {
@@ -339,6 +456,28 @@ export async function createTheme(ctx) {
       }
       phase = (phase + (v > 0.2 ? dt / P.T : 0)) % 1;
 
+      { // reposo: antes de empezar y en pausa
+        const resting = f.status === 'ready' || f.status === 'paused' || (!!f.paused && f.status !== 'finished');
+        if (rest.was === true && !resting && f.status === 'running') {      // despierta
+          gateFlash = 1; post.pulse(0.07, 1.5);
+          if (rest.ready && !f.reducedMotion) askShot('entrada', 5.0, true);      // empieza la clase: plano de entrada
+        }
+        rest.ready = f.status === 'ready';
+        rest.was = resting;
+        rest.k = damp(rest.k, resting ? 1 : 0, resting ? 1.5 : 7, dt);
+        const lab = globalThis.__LUCIA_REST;
+        rest.pose = damp(rest.pose, lab != null ? Number(lab) || 0 : (f.status === 'paused' || f.paused) && f.status !== 'finished' && v < 0.5 ? 1 : 0, 3.2, dt);
+        rest.party = Math.max(0, rest.party - dt / 6);
+      }
+      { // modo sprint: rápido = a medias, sprint = del todo; entra en ~1 s y se apaga despacio
+        const lab = globalThis.__LUCIA_IGNITE;
+        const tg = lab != null ? Number(lab) || 0 : (f.status === 'running' && !f.paused ? (f.zone === 'sprint' ? 1 : f.zone === 'fast' ? 0.55 : 0) : 0);
+        ign.k = damp(ign.k, tg, tg > ign.k ? 2.2 : 0.9, dt);
+        charU.uIgnite.value = ign.k;
+        spd.t += dt;
+        const u = spd.t / spd.dur;
+        charU.uSpdK.value = spd.t < spd.dur ? smoothstep(0.0, 0.10, u) * (1 - smoothstep(0.86, 1.0, u)) : 0;
+      }
       // voz: nivel 0..1 (de la envolvente del clip que suena, o del evento) → ecualizador y cabeceo
       if (voice) {
         const tt = f.time - voiceT0;
@@ -389,10 +528,17 @@ export async function createTheme(ctx) {
           globalThis.__LUCIA_FIRE = null;
           if (dbg === 'win') { lift.t = 9; lift.dur = 0; raiseArms({ dur: 4.6, ang: 160, flex: 14, open: 0, kind: 'win' }); }
           else if (dbg === 'breath') { lift.t = 9; lift.dur = 0; raiseArms({ dur: 6.4, ang: 150, flex: 10, open: 1, kind: 'breath' }); }
+          else if (dbg === 'suelta') { drop.t = 0; drop.dur = 2.8; }
+          else if (/^dedos\d$/.test(dbg)) { auto.t = 9; auto.dur = 0; fire('dedos', 2.6); gest.n = Number(dbg.slice(5)); autoN = gest.n; }
           else if (SHOTS[dbg]) askShot(dbg, 6);
           else { auto.t = 9; auto.dur = 0; fire(dbg, 2.6); }
         }
       }
+      // al pasar de un tramo fuerte a uno suave, suelta y sacude los brazos un par de segundos (si la coach no está gesticulando)
+      if (f.zone !== drop.prev) { if (drop.prev != null && (ZI[drop.prev] ?? 2) - (ZI[f.zone] ?? 2) >= 2) drop.wait = 1.4; drop.prev = f.zone; }
+      if (drop.wait >= 0) { drop.wait -= dt; if (drop.wait < 0 && !voice && lift.t >= lift.dur && cd < 0.05 && moving) { drop.t = 0; drop.dur = 2.8; } }
+      drop.t += dt;
+      { const u = drop.t / (drop.dur || 1); drop.v = drop.t < drop.dur ? smoothstep(0, 0.2, u) * (1 - smoothstep(0.75, 1, u)) : 0; }
       auto.t += dt; lift.t += dt;
       const autoOn = auto.t < auto.dur && !voice && cd < 0.05 ? 1 : 0;
       let lv = 0;
@@ -410,8 +556,16 @@ export async function createTheme(ctx) {
       gW = damp(gW, gOn, gOn ? 7 : 4.5, dt); gPh += dt * (4 + 6 * level);
       if (cd > gW) { armR.kind = 'count'; armR.raise = cd * 0.92; armR.wob = 0; }
       else { armR.kind = kindNow; armR.raise = gW * 0.95; armR.wob = Math.sin(gPh) * (0.4 + level); }
-      gest.kind = kindNow; gest.w = kindNow === 'talk' ? 0 : gW * (1 - cd) * (1 - lv); gest.t = voice ? f.time - voiceT0 : autoOn ? auto.t : gest.t + dt;
+      gest.kind = kindNow; gest.n = voice ? gNum : autoOn ? autoN : 0; gest.w = kindNow === 'talk' ? 0 : gW * (1 - cd) * (1 - lv); gest.t = voice ? f.time - voiceT0 : autoOn ? auto.t : gest.t + dt;
 
+      // contenta: al acabar una frase de ánimo (mientras habla, la máscara son las ondas de la voz), durante un gesto
+      // de felicitación sin voz y al celebrar el final
+      if (voice) { mood.was = true; mood.kind = gKind; } else if (mood.was) { mood.was = false; if (PRAISE.has(mood.kind)) mood.hold = 2.6; }
+      if ((autoOn && PRAISE.has(auto.kind)) || (lift.kind === 'win' && lv > 0.2)) mood.hold = Math.max(mood.hold, 0.5);
+      if (globalThis.__LUCIA_SMILE != null) mood.hold = globalThis.__LUCIA_SMILE > 0 ? 1 : 0;
+      mood.hold = Math.max(0, mood.hold - dt);
+      mood.k = damp(mood.k, mood.hold > 0 && !voice ? 1 : 0, mood.hold > 0 ? 9 : 4, dt);
+      charU.uSmile.value = mood.k;
       // te mira: con «Sigue tu cabeza», gira el cuello hacia donde estás (y los «ojos» de la máscara van un poco más allá);
       // sin él, apenas un vaivén lento para que no parezca una estatua
       {
@@ -419,7 +573,11 @@ export async function createTheme(ctx) {
         const lx = globalThis.__LUCIA_LOOK != null ? Number(globalThis.__LUCIA_LOOK) || 0 : clamp((f.head?.x || 0) / 0.10, -1, 1) * hw;
         const ly = clamp((f.head?.y || 0) / 0.08, -1, 1) * hw;
         look.yaw = damp(look.yaw, lx * 16 + 1.6 * Math.sin(f.time * 0.31) * hw, 4, dt);
-        look.pitch = damp(look.pitch, ly * 7 + 0.8 * Math.sin(f.time * 0.23 + 1.3) * hw, 4, dt);
+        // de vez en cuando baja la vista a su consola un segundo, como quien mira el ritmo (nunca hablando ni en la cuenta atrás)
+        look.next -= dt; look.glance = Math.max(0, look.glance - dt);
+        if (look.next <= 0) { look.next = 34 + 21 * Math.abs(Math.sin(f.time * 7.7)); if (!voice && cd < 0.05 && hw && v > 3) look.glance = 1.5; }
+        const gl = look.glance > 0 ? smoothstep(0, 0.35, look.glance) * smoothstep(1.5, 1.15, look.glance) : 0;
+        look.pitch = damp(look.pitch, ly * 7 + 0.8 * Math.sin(f.time * 0.23 + 1.3) * hw - 13 * gl, 4 + 4 * gl, dt);
         charU.uLook.value.set(clamp(look.yaw / 16, -1, 1), clamp(look.pitch / 7, -1, 1));
       }
       charU.uLevel.value = level;
@@ -436,9 +594,11 @@ export async function createTheme(ctx) {
       if (hr.zone > 0) charU.uHrCol.value.lerp(HRC[Math.min(5, hr.zone)], 1 - Math.exp(-dt * 2)); else charU.uHrCol.value.copy(zone);
       body.update({
         v, phase, dt, gest, raise: cd * (1 - lv), level, effort: hr.effort, breath: hr.breath, nod: nod * 0.6, bounce: globalThis.__LUCIA_BOUNCE ?? 0.6, upright: globalThis.__LUCIA_UP ?? 1,
-        lookYaw: look.yaw, lookPitch: look.pitch, lift: lv, liftAng: lift.ang + 5 * lift.pump, liftFlex: lift.flex + 16 * lift.pump, liftOpen: lift.open,
+        lookYaw: look.yaw, lookPitch: look.pitch, count: cdN, drop: drop.v * (1 - lv), time: f.time, rest: rest.pose * (1 - cd) * (1 - lv) * (1 - (gest.w || 0)), lift: lv, liftAng: lift.ang + 5 * lift.pump, liftFlex: lift.flex + 16 * lift.pump, liftOpen: lift.open,
       });
       actor.updateMatrixWorld(true); invActor.copy(actor.matrixWorld).invert();
+      updateTrails(f.reducedMotion ? 0 : ign.k, v / 3.6, dt);
+      conU.uK.value = 1 - 0.55 * rest.k; conU.uEdge.value = f.reducedMotion ? 0 : Math.max(gateFlash, tick * 0.5);
 
       // cámara viva: se mece despacio a los lados y se acerca cuando el tramo aprieta (nada brusco)
       if (!view() || view() === 'full') {
@@ -451,26 +611,37 @@ export async function createTheme(ctx) {
         if (globalThis.__LUCIA_LEAN != null) hz = Number(globalThis.__LUCIA_LEAN) || 0;      // laboratorio
         lean = damp(lean, hz, 5, dt);
         const zin = Math.max(0, lean), zout = Math.max(0, -lean);
-        rig.target.position.set(camB.p.x + sw * 0.09 * k, camB.p.y + Math.sin(f.time * 0.17 + 1.0) * 0.025 * k + 0.07 * zin,
+        // en pausa salen los controles y el marcador baja: la cámara sube un palmo para que su cabeza no quede debajo
+        rest.pk = damp(rest.pk || 0, (f.status === 'paused' || f.paused) && f.status !== 'finished' ? 1 : 0, 3, dt);
+        const pd = 0.2 * rest.pk;
+        rig.target.position.set(camB.p.x + sw * 0.09 * k, camB.p.y + Math.sin(f.time * 0.17 + 1.0) * 0.025 * k + 0.07 * zin + pd,
           camB.p.z - 0.42 * push * k - 0.65 * zin + 0.45 * zout);
-        rig.target.lookAt.set(camB.l.x + sw * 0.012 * k, camB.l.y + 0.02 * push * k + 0.07 * zin, camB.l.z);
+        rig.target.lookAt.set(camB.l.x + sw * 0.012 * k, camB.l.y + 0.02 * push * k + 0.07 * zin + pd, camB.l.z);
         // cambio de plano
         shot.rm = !!f.reducedMotion;
         const onBeat = f.beat > 0.7 && shot.prevBeat <= 0.7; shot.prevBeat = f.beat;
         if (shot.want === 'tres' && shot.name !== 'tres' && f.zone === 'sprint') shot.want = shot.name;      // en un sprint no se mueve nada
+        // al empezar un tramo, tres cuartos… pero no en los tramos cortos ni si acaba de haber otro plano: en unas series
+        // de 30 s un corte en cada cambio marea en vez de dar variedad
+        if (shot.gate) { shot.gate = false; if ((f.segDuration || 60) >= 45 && f.time - shot.last > 45 && f.zone !== 'sprint' && !SHOTS[shot.want || shot.name]?.free) askShot('tres', 8, true); }
         // variedad en los tramos largos: si lleva más de un minuto de frente y queda tramo, un plano corto (pies, tres cuartos…)
         if (shot.name || shot.want) shot.idle = 0; else shot.idle += dt;
-        if (shot.idle > 64 && shotsOn() && f.status === 'running' && !f.paused && v > 4 && f.zone !== 'sprint' && !voice && cdHold <= 0
-          && (Number.isFinite(f.timeToNext) ? f.timeToNext : 0) > 20) { askShot(shot.turn++ % 2 ? 'tres' : 'pies', 6.5); shot.idle = 0; }
-        if (shot.name && (f.time > shot.until || cdHold > 0 || !shotsOn() || f.status !== 'running')) { if (shot.want === shot.name) { shot.want = null; shot.wait = 0; shot.now = cdHold > 0; } }
+        // (en un tramo rápido, con Lucía encendida, el plano es el perfil y llega antes: ahí es donde se ven las estelas)
+        const lit = ign.k > 0.3;
+        if (shot.idle > (lit ? 22 : 64) && shotsOn() && f.status === 'running' && !f.paused && v > 4 && f.zone !== 'sprint' && !voice && cdHold <= 0
+          && (Number.isFinite(f.timeToNext) ? f.timeToNext : 0) > 20) { askShot(lit ? 'perfil' : shot.turn++ % 2 ? 'tres' : 'pies', 6.5); shot.idle = lit ? -42 : 0; }
+        if (shot.name && (f.time > shot.until || (cdHold > 0 && !SHOTS[shot.name].free) || !shotsOn() || (f.status !== 'running' && shot.name !== 'final'))) { if (shot.want === shot.name) { shot.want = null; shot.wait = 0; shot.now = cdHold > 0; } }
         if (shot.want !== shot.name) {
           shot.wait += dt;
-          if (shot.now || onBeat || shot.wait > 0.7) { shot.name = shot.want; shot.until = f.time + shot.hold; shot.now = false; shot.cut = true; }
+          if (shot.now || onBeat || shot.wait > 0.7) { shot.name = shot.want; shot.until = f.time + shot.hold; shot.now = false; shot.cut = true; if (!shot.name) shot.last = f.time; }
         }
         const T = rig.target;
         if (shot.name) {
           const S = SHOTS[shot.name], dr = (f.time - (shot.until - shot.hold)) * 0.012 * k;      // una deriva lentísima: el plano no está muerto
-          T.position.set(S.p[0] + dr, S.p[1], S.p[2] + dr * 0.6); T.lookAt.set(S.l[0], S.l[1], S.l[2]); T.fov = S.fov; T.shift.set(0, 0);
+          if (S.anim) {
+            S.anim(clamp01((f.time - (shot.until - shot.hold)) / shot.dur), shotO);
+            T.position.copy(shotO.p); T.lookAt.copy(shotO.l); T.fov = shotO.fov; T.shift.set((camB.sx || 0) * 0.0, 0);
+          } else { T.position.set(S.p[0] + dr, S.p[1], S.p[2] + dr * 0.6); T.lookAt.set(S.l[0], S.l[1], S.l[2]); T.fov = S.fov; T.shift.set(0, 0); }
         } else if (camB.fov) { T.fov = camB.fov; T.shift.set(camB.sx || 0, camB.sy || 0); }
         if (shot.cut) { shot.cut = false; rig.snap(); }
       }
@@ -485,6 +656,7 @@ export async function createTheme(ctx) {
         front = 31 - 30.5 * pr;                                   // del fondo (31 m) hasta ti (0,5 m) justo en el cambio
       } else front = 99;
       tick = Math.max(0, tick - dt * 2.2);
+      if (lift.kind === 'win' && lv > 0.2) tick = Math.max(tick, lift.pump || 0);      // celebración: la sala late con cada golpe de puño
       const burst = f.reducedMotion ? 0 : gateFlash * gateFlash;
       // Lucía y los reflejos de la sala toman el color nuevo cuando el frente llega a su altura
       zone.copy(colNow).lerp(colNext, front < 90 ? smoothstep(front + 3, front - 3, 1.0) : 0);
@@ -493,7 +665,8 @@ export async function createTheme(ctx) {
       charU.uDigit.value = cdN; charU.uDigitK.value = smoothstep(0.35, 0.9, cd);
       charU.uBlink.value = blinkT < 0 ? 1 : 0;
       charU.uGlow.value = 1.5 + 1.0 * gateFlash + 1.6 * burst + 0.5 * (f.reducedMotion ? 0 : tick) + 0.25 * (f.reducedMotion ? 0 : f.spectrum.bass);
-      room?.update(f, { v, phase, P, feet: body.feetIn(invActor), gateFlash, actor, colNow, colNext, front, frontW: 3.2, burst, tick: f.reducedMotion ? 0 : tick });
+      room?.update(f, { v, phase, P, feet: body.feetIn(invActor), gateFlash, actor, colNow, colNext, front, frontW: 3.2, burst, tick: f.reducedMotion ? 0 : tick,
+        dim: 1 - rest.k * (0.70 - (f.reducedMotion ? 0 : 0.09 * Math.sin(f.time * 1.35))), party: f.reducedMotion ? 0 : Math.min(1, rest.party * 3) });
     },
     event(type, data) {
       if (type === 'countdown') { cdN = clamp(Math.round(data?.n ?? 3), 1, 3); cdHold = 1.15; tick = 1; }   // cada número, un pulso de luz
@@ -501,7 +674,9 @@ export async function createTheme(ctx) {
         // cambio de tramo: la sala ya es del color nuevo y estalla (un destello que se apaga en ~0,7 s; nada de parpadeos)
         gateFlash = 1; cdHold = 0; post.pulse(0.09, 1.5);
         if (front < 90) { colNow.copy(colNext); colHold = 2.2; front = 99; }
-        askShot('tres', 8, true);                     // el corte, dentro del estallido
+        { const sv = Math.round((Number(data?.speed) || 0) * 10);       // «12,5»: decenas (si hay), unidades y décimas
+          if (sv > 0 && sv < 300) { charU.uSpd.value.set(sv >= 100 ? Math.floor(sv / 100) : -1, Math.floor(sv / 10) % 10, sv % 10); spd.t = 0; } }
+        shot.gate = true;                             // el corte, dentro del estallido (se decide en el fotograma siguiente, ya con el tramo nuevo)
       }
       else if (type === 'voice') {
         // { level } puntual, o { dur, env (Uint8Array/array 0..255 o 0..1), rate (muestras/s) } de un clip que empieza ahora
@@ -514,7 +689,11 @@ export async function createTheme(ctx) {
           voice = { dur: data.dur, env, rate: data.rate || 30 }; voiceT0 = inst._time;
           const id = String(data.clips?.[0] || '');
           // el gesto sale de lo que dice (primer clip de la frase); si no hay uno con sentido, no gesticula: solo habla
-          gKind = /^form_1/.test(id) ? 'pecho' : /^form_3/.test(id) ? 'alto' : /^form_4/.test(id) ? 'brazos' : /^(breath|recover|pause)/.test(id) ? 'respira'
+          const num = /^(rep|stage)_(\d+)$/.exec(id);
+          gNum = num ? Number(num[2]) : /^(rep_last|lastblock|last30|last10)/.test(id) ? 1 : 0;
+          gKind = /^intro_/.test(id) ? 'hola' : (gNum >= 1 && gNum <= 5) ? 'dedos' : /^mind/.test(id) ? 'cabeza'
+            : /^(hrok|checkok|wok|raceok|vamsafe|halfworkout|racehalf|amraprecord)/.test(id) ? 'pulgar'
+            : /^form_1/.test(id) ? 'pecho' : /^form_3/.test(id) ? 'alto' : /^form_4/.test(id) ? 'brazos' : /^(breath|recover|pause)/.test(id) ? 'respira'
             : /^(up|sprintpre|inclup|hrlow|wslow)/.test(id) ? 'sube' : /^(down|recoverpre|incldown|hrhigh|wfast)/.test(id) ? 'baja'
             : /^(hard|last30|last10|now_sprint|now_fast|now_run|resume)/.test(id) ? 'animo' : /^(good|halfseg|finish)/.test(id) ? 'bien'
             : /^hydration/.test(id) ? 'agua' : /^(now_jog|now_walk|now_cooldown|cooldownstart)/.test(id) ? 'calma' : /^checkin/.test(id) ? 'duda' : 'talk';
@@ -530,8 +709,8 @@ export async function createTheme(ctx) {
       else if (type === 'shots') { shot.on = !!data?.on; }
       else if (type === 'shot') { askShot(String(data?.name || ''), Number(data?.hold) || 6, !!data?.now); }
       else if (type === 'cadence') { cad.spm = Number(data?.spm) || 0; cad.at = inst._time; }
-      else if (type === 'seek') { voice = null; cdHold = 0; auto.t = 9; lift.t = 9; lift.next = 10; colInit = false; colHold = 0; front = 99; }
-      else if (type === 'finish') { post.pulse(0.06, 2.5); lift.t = 9; lift.dur = 0; raiseArms({ dur: 4.6, ang: 160, flex: 14, open: 0, kind: 'win' }); }   // ¡hecho!: los dos puños arriba
+      else if (type === 'seek') { spd.t = 9; voice = null; cdHold = 0; auto.t = 9; lift.t = 9; lift.next = 10; colInit = false; colHold = 0; front = 99; }
+      else if (type === 'finish') { post.pulse(0.06, 2.5); gateFlash = 1; rest.party = 1; if (!shot.rm) askShot('final', 12, true, 3.0); lift.t = 9; lift.dur = 0; raiseArms({ dur: 4.6, ang: 160, flex: 14, open: 0, kind: 'win' }); }   // ¡hecho!: los dos puños arriba
       room?.event?.(type, data);
     },
     dispose() { room?.dispose?.(); },

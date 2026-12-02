@@ -104,6 +104,9 @@
 /* al tocar, la placa baja bajo los botones de arriba y los datos se apartan */
 .pl.is-lucia.is-ctl .lx { transform: translateY(92px); }
 .pl.is-lucia.is-ctl .lx-data { opacity: 0; }
+/* cuenta atrás (al empezar y al reanudar): abajo sale el panel «Empezamos 3-2-1» con el perfil de la clase; los datos se
+   montaban encima */
+.pl.is-lucia.is-cd .lx-data { opacity: 0; }
 .pl.is-lucia .hud-bugs { transform: translateY(210px); }
 .pl.is-lucia.is-ctl .hud-bugs { transform: translateY(302px); }
 /* plano final de la clase */
