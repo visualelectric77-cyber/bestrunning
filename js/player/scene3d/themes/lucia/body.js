@@ -197,8 +197,8 @@ const sstep = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a)
 
 export async function createBody(ctx, { base, ENV, U }) {
   const { THREE } = ctx;
-  const r = await fetch(base + 'lucia3.bin');
-  if (!r.ok) throw new Error('lucia: no se pudo cargar lucia3.bin');
+  const r = await fetch(base + 'lucia4.bin');
+  if (!r.ok) throw new Error('lucia: no se pudo cargar lucia4.bin');
   const buf = await r.arrayBuffer();
   const dv = new DataView(buf); const hl = dv.getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
@@ -441,7 +441,10 @@ export async function createBody(ctx, { base, ENV, U }) {
     // postura de cinta: las carreras de la biblioteca van muy echadas hacia delante (de videojuego); aquí se endereza
     // el tronco y la cabeza vuelve a mirar al frente. s.upright = cuánto (1 = del todo)
     const back = (s.upright ?? 1) * (15 * wJog + 5 * wSpr);          // en el tramo rápido se echa algo más adelante
-    if (back > 0.01) { turn('spine_01', XA, -back * 0.55); turn('spine_02', XA, -back * 0.45); turn('neck_01', XA, back * 0.55); }
+    // … y van «sentadas» (cadera atrás, tronco adelante): la pelvis se endereza unos grados; los pies los recoloca el anclaje
+    const tilt = (globalThis.__LUCIA_TILT ?? 1) * (s.upright ?? 1) * (4 * wJog + 9 * wSpr);
+    if (tilt > 0.01) turn('pelvis', XA, -tilt);
+    if (back > 0.01 || tilt > 0.01) { turn('spine_01', XA, -back * 0.55); turn('spine_02', XA, -back * 0.45); turn('neck_01', XA, back * 0.55 + tilt * 0.55); }
     // brazos de corredora: los codos más pegados al cuerpo que en la animación (que los abre mucho)
     if (PROC) {
       // con un gesto en marcha, ese brazo deja de bracear para que el gesto se lea
@@ -477,6 +480,7 @@ export async function createBody(ctx, { base, ENV, U }) {
       turn('pony_02', XA, 6 * run + 7 * run * Math.cos(a2 * 2 * (s.phase - 0.20)));
       turn('pony_02', YA, 17 * run * Math.sin(a2 * (s.phase - 0.24)));
     }
+    if ((globalThis.__LUCIA_FEET ?? 1) > 0) plantFeet(s);
   }
   const RIGHT = new Set(['sube', 'baja', 'animo', 'bien', 'agua']), BOTH = new Set(['pecho', 'calma', 'brazos']);
   function overlayMean(list, wgt) {
@@ -521,6 +525,84 @@ export async function createBody(ctx, { base, ENV, U }) {
       default: break;
     }
   }
+  // ── PIES EN LA BANDA. Los clips, recortados y mezclados, dejan el pie de apoyo flotando o patinando. Aquí cada pierna
+  //    se resuelve como cadera–rodilla–tobillo: cuando el talón o la punta llegan a la banda se ANCLAN a ella y viajan
+  //    hacia atrás a la velocidad real de la cinta hasta que el clip levanta el pie; en el aire manda el clip. El suelo
+  //    es z = 0 en el espacio del esqueleto (la banda); delante es −Y, así que la banda arrastra hacia +Y.
+  const chainTo = (i) => { const c = []; for (let k = i; k >= 0; k = parentOf[k]) c.unshift(k); return c; };
+  function wOf(chainIdx, outP, outQ) {
+    outQ.identity(); outP.set(0, 0, 0);
+    for (let n = 0; n < chainIdx.length; n++) { const b = bones[chainIdx[n]]; fkV.copy(b.position).applyQuaternion(outQ); outP.add(fkV); outQ.multiply(b.quaternion); }
+  }
+  const LEGS = ['l', 'r'].map((sd) => {
+    const it = byName['thigh_' + sd], ic = byName['calf_' + sd], ifo = byName['foot_' + sd], ib = byName['ball_' + sd];
+    const pT = new THREE.Vector3(), pC = new THREE.Vector3(), pF = new THREE.Vector3(), pB = new THREE.Vector3(), qF = new THREE.Quaternion(), q0 = new THREE.Quaternion();
+    fkOf(restQ, 0, it, q0, pT); fkOf(restQ, 0, ic, null, pC); fkOf(restQ, 0, ifo, qF, pF); fkOf(restQ, 0, ib, null, pB);
+    const inv = qF.clone().invert();
+    return {
+      cT: chainTo(it), cC: chainTo(ic), cF: chainTo(ifo), cP: chainTo(parentOf[it]), thigh: bones[it], calf: bones[ic], foot: bones[ifo],
+      L1: pT.distanceTo(pC), L2: pC.distanceTo(pF),
+      heel: new THREE.Vector3(pF.x, pF.y + 0.040, 0).sub(pF).applyQuaternion(inv),          // bajo el talón, en ejes del pie
+      ball: new THREE.Vector3(pB.x, pB.y, 0).sub(pF).applyQuaternion(inv),                   // bajo el metatarso
+      hinge: new THREE.Vector3(1, 0, 0).applyQuaternion(q0.clone().invert()),                // eje de la rodilla, en ejes del muslo
+      on: false, pt: 1, t: 0, lock: new THREE.Vector3(), off: new THREE.Vector3(), yPrev: null,
+    };
+  });
+  const H = new THREE.Vector3(), K = new THREE.Vector3(), A = new THREE.Vector3(), T = new THREE.Vector3(), hp = new THREE.Vector3(), bp = new THREE.Vector3();
+  const qT = new THREE.Quaternion(), qC = new THREE.Quaternion(), qFw = new THREE.Quaternion(), qPp = new THREE.Quaternion(), qr = new THREE.Quaternion(), qn = new THREE.Quaternion();
+  const va = new THREE.Vector3(), vb = new THREE.Vector3(), vn = new THREE.Vector3(), vt = new THREE.Vector3();
+  const EPS_ON = 0.034, EPS_OFF = 0.058;
+  let pelDrop = 0;
+  function plantFeet(s) {
+    const dt = Math.min(0.05, Math.max(0.001, s.dt || 0.016)), vms = Math.max(0, s.v || 0) / 3.6;
+    let need = 0;
+    if (pelDrop > 0.0005) bones[iPel].position.z -= pelDrop;
+    for (const L of LEGS) {
+      wOf(L.cT, H, qT); wOf(L.cC, K, qC); wOf(L.cF, A, qFw);
+      hp.copy(L.heel).applyQuaternion(qFw).add(A); bp.copy(L.ball).applyQuaternion(qFw).add(A);
+      const low = Math.min(hp.z, bp.z), anchorFK = L.pt ? bp : hp;
+      const yRef = bp.y, vy = L.yPrev == null ? vms : (yRef - L.yPrev) / dt; L.yPrev = yRef;
+      if (!L.on) {
+        // pisa: un punto de la suela llega a la banda y el pie ya va hacia atrás (en el aire, hacia delante, no se ancla)
+        if (low < EPS_ON && vy > Math.max(0.25 * vms, -0.02)) {
+          L.on = true; L.t = 0; L.pt = hp.z < bp.z ? 0 : 1;
+          L.lock.copy(L.pt ? bp : hp).add(L.off); L.lock.z = 0;
+        }
+      } else {
+        L.t += dt; L.lock.y += vms * dt;
+        // del talón a la punta, al rodar la pisada (el pie es rígido: la punta queda donde ya estaba)
+        if (L.pt === 0 && bp.z < EPS_ON && bp.z <= hp.z + 0.004) { L.lock.add(bp).sub(hp); L.lock.z = 0; L.pt = 1; }
+        if (low > EPS_OFF || (L.t > 0.06 && vy < -0.15 * Math.max(vms, 0.4))) L.on = false;       // el clip levanta el pie
+      }
+      if (L.on) L.off.copy(L.lock).sub(L.pt ? bp : hp);
+      else { L.off.multiplyScalar(Math.exp(-dt / 0.06)); if (low + L.off.z < 0) L.off.z = -low; }  // en el aire vuelve al clip; nunca bajo la banda
+      T.copy(A).add(L.off);
+      // alcance: la pierna no se estira más de lo que da; si falta, la cadera baja un poco en el fotograma siguiente
+      vt.copy(T).sub(H); let d = vt.length(); const max = (L.L1 + L.L2) * 0.997;
+      if (d > max) { if (L.on) need = Math.max(need, d - max); if (d > max * 1.03) L.on = false; vt.multiplyScalar(max / d); T.copy(H).add(vt); d = max; }
+      if (L.off.lengthSq() < 1e-8) continue;
+      // 1) rodilla: el ángulo que da esa distancia (dos pasadas: el eje real de la rodilla no es exacto)
+      const cosK = clamp((L.L1 * L.L1 + L.L2 * L.L2 - d * d) / (2 * L.L1 * L.L2), -1, 1), flexDes = Math.PI - Math.acos(cosK);
+      for (let it = 0; it < 2; it++) {
+        va.copy(K).sub(H).normalize(); vb.copy(A).sub(K).normalize();
+        const flexCur = Math.acos(clamp(va.dot(vb), -1, 1));
+        vn.copy(L.hinge).applyQuaternion(qT).normalize();
+        qr.setFromAxisAngle(vn, flexDes - flexCur);
+        qn.copy(qT).invert().multiply(qr).multiply(qT).multiply(L.calf.quaternion); L.calf.quaternion.copy(qn);
+        wOf(L.cF, A, qC);
+      }
+      // 2) muslo: lleva el tobillo a su sitio
+      va.copy(A).sub(H).normalize(); vb.copy(T).sub(H).normalize();
+      qr.setFromUnitVectors(va, vb);
+      wOf(L.cP, vt, qPp);
+      qn.copy(qPp).invert().multiply(qr).multiply(qPp).multiply(L.thigh.quaternion); L.thigh.quaternion.copy(qn);
+      // 3) el pie conserva su orientación (la del clip: talón, planta, punta)
+      wOf(L.cC, vt, qC);
+      L.foot.quaternion.copy(qC).invert().multiply(qFw);
+    }
+    pelDrop += (Math.min(0.06, need * 1.6) - pelDrop) * (1 - Math.exp(-dt * (need > pelDrop ? 30 : 6)));
+  }
+
   /** Pies en el espacio de `space` (Object3D): [[x, y, altura, –]…] para las sombras de la banda. */
   function feetIn(inv) {
     mesh.updateMatrixWorld(true);

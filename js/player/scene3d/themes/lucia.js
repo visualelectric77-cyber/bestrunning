@@ -272,6 +272,8 @@ export async function createTheme(ctx) {
   let frameCamera = function () {
     const T = rig.target;
     const vw = view();
+    { const c = globalThis.__LUCIA_CAM;          // laboratorio: cámara a mano { p: [x, y, z], l: [x, y, z], fov }
+      if (c && c.p) { T.position.set(c.p[0], c.p[1], c.p[2]); T.lookAt.set(c.l[0], c.l[1], c.l[2]); T.fov = c.fov || 30; T.shift.set(0, 0); return; } }
     if (vw === 'pelvis') { T.position.set(0.5, 1.02, 1.7); T.lookAt.set(0, 0.98, 0); T.fov = 24; T.shift.set(0, 0); return; }     // de cerca: ingle y cadera
     if (vw === 'neck') { T.position.set(0.3, 1.52, 1.25); T.lookAt.set(0, 1.47, 0); T.fov = 24; T.shift.set(0, 0); return; }        // de cerca: cuello y escote
     if (vw === 'side') { T.position.set(5.6, 1.15, 0.0); T.lookAt.set(0, 1.05, 0); T.fov = 24; T.shift.set(0, 0); return; }
@@ -290,7 +292,23 @@ export async function createTheme(ctx) {
   let push = 0;
   let headFn = null, lean = 0;     // tu cabeza (evento 'head' { pose }): acercarte a la pantalla acerca la cámara a Lucía
   const frame0 = frameCamera;
-  frameCamera = () => { frame0(); camB.p.copy(rig.target.position); camB.l.copy(rig.target.lookAt); };
+  frameCamera = () => { frame0(); camB.p.copy(rig.target.position); camB.l.copy(rig.target.lookAt); camB.fov = rig.target.fov; camB.sx = rig.target.shift.x; camB.sy = rig.target.shift.y; };
+  // CAMBIOS DE PLANO (encendidos de serie: «aportan variedad y realismo»; el evento 'shots' { on: false } o
+  // `__LUCIA_SHOTS = 0` los apagan, y con «reducir movimiento» no hay ninguno). El frontal es la
+  // casa: ahí te mira, lleva tu pulso y funciona el zoom de cabeza. Los otros planos salen solo con motivo y por corte
+  // limpio en un golpe de la música (nunca en la cuenta atrás): perfil cuando la coach corrige la postura, piernas y pies
+  // de vez en cuando en los tramos largos, y tres cuartos al empezar un tramo (el corte lo tapa el estallido del cambio;
+  // en los sprints, no).
+  const SHOTS = {
+    // (encuadres medidos CON el marcador de la app puesto: arriba ocupa el 28 % en un iPhone y abajo el 14 %; la cara nunca
+    //  queda debajo)
+    perfil: { p: [3.7, 1.1, 1.0], l: [0, 1.17, -0.15], fov: 46 },       // cuerpo entero de perfil, con una hoja de luz detrás; sin la barra de la cinta
+    pies: { p: [2.7, 1.15, 0.7], l: [0, 0.34, 0.12], fov: 22 },        // de la rodilla al pie, desde arriba y de lado: se ve la banda y cada pisada
+    tres: { p: [1.35, 1.62, 2.55], l: [-0.12, 1.60, 0], fov: 30 },     // tres cuartos de busto, dentro del pasillo de luces (sin la barra de la cinta por delante)
+  };
+  const shot = { name: null, want: null, hold: 0, until: 0, wait: 0, now: false, prevBeat: 0, on: true, idle: 0, turn: 0, rm: false };
+  const shotsOn = () => !shot.rm && (globalThis.__LUCIA_SHOTS != null ? globalThis.__LUCIA_SHOTS > 0 : shot.on);
+  const askShot = (name, hold, now = false) => { if (!shotsOn() || !SHOTS[name]) return; shot.want = name; shot.hold = hold; shot.wait = 0; shot.now = now; };
   frameCamera(); rig.snap();
 
   const inst = {
@@ -371,6 +389,7 @@ export async function createTheme(ctx) {
           globalThis.__LUCIA_FIRE = null;
           if (dbg === 'win') { lift.t = 9; lift.dur = 0; raiseArms({ dur: 4.6, ang: 160, flex: 14, open: 0, kind: 'win' }); }
           else if (dbg === 'breath') { lift.t = 9; lift.dur = 0; raiseArms({ dur: 6.4, ang: 150, flex: 10, open: 1, kind: 'breath' }); }
+          else if (SHOTS[dbg]) askShot(dbg, 6);
           else { auto.t = 9; auto.dur = 0; fire(dbg, 2.6); }
         }
       }
@@ -396,7 +415,7 @@ export async function createTheme(ctx) {
       // te mira: con «Sigue tu cabeza», gira el cuello hacia donde estás (y los «ojos» de la máscara van un poco más allá);
       // sin él, apenas un vaivén lento para que no parezca una estatua
       {
-        const hw = f.reducedMotion ? 0 : 1;
+        const hw = f.reducedMotion || shot.name ? 0 : 1;          // en otro plano mira al frente, no a la cámara
         const lx = globalThis.__LUCIA_LOOK != null ? Number(globalThis.__LUCIA_LOOK) || 0 : clamp((f.head?.x || 0) / 0.10, -1, 1) * hw;
         const ly = clamp((f.head?.y || 0) / 0.08, -1, 1) * hw;
         look.yaw = damp(look.yaw, lx * 16 + 1.6 * Math.sin(f.time * 0.31) * hw, 4, dt);
@@ -428,13 +447,32 @@ export async function createTheme(ctx) {
         // tu cabeza (si la app la sigue): te acercas a la pantalla ⇒ la cámara se acerca a Lucía (hasta ~20 % más grande con
         // 12 cm); te echas atrás ⇒ se retira un poco. La pose ya viene filtrada (sin el rebote de la zancada) y con su peso.
         let hz = 0;
-        if (headFn && k) { try { const hp = headFn(); if (hp && hp.w > 0) hz = clamp(-hp.z / 0.12, -1, 1) * hp.w; } catch { hz = 0; } }
+        if (headFn && k && !shot.name) { try { const hp = headFn(); if (hp && hp.w > 0) hz = clamp(-hp.z / 0.12, -1, 1) * hp.w; } catch { hz = 0; } }
         if (globalThis.__LUCIA_LEAN != null) hz = Number(globalThis.__LUCIA_LEAN) || 0;      // laboratorio
         lean = damp(lean, hz, 5, dt);
         const zin = Math.max(0, lean), zout = Math.max(0, -lean);
         rig.target.position.set(camB.p.x + sw * 0.09 * k, camB.p.y + Math.sin(f.time * 0.17 + 1.0) * 0.025 * k + 0.07 * zin,
           camB.p.z - 0.42 * push * k - 0.65 * zin + 0.45 * zout);
         rig.target.lookAt.set(camB.l.x + sw * 0.012 * k, camB.l.y + 0.02 * push * k + 0.07 * zin, camB.l.z);
+        // cambio de plano
+        shot.rm = !!f.reducedMotion;
+        const onBeat = f.beat > 0.7 && shot.prevBeat <= 0.7; shot.prevBeat = f.beat;
+        if (shot.want === 'tres' && shot.name !== 'tres' && f.zone === 'sprint') shot.want = shot.name;      // en un sprint no se mueve nada
+        // variedad en los tramos largos: si lleva más de un minuto de frente y queda tramo, un plano corto (pies, tres cuartos…)
+        if (shot.name || shot.want) shot.idle = 0; else shot.idle += dt;
+        if (shot.idle > 64 && shotsOn() && f.status === 'running' && !f.paused && v > 4 && f.zone !== 'sprint' && !voice && cdHold <= 0
+          && (Number.isFinite(f.timeToNext) ? f.timeToNext : 0) > 20) { askShot(shot.turn++ % 2 ? 'tres' : 'pies', 6.5); shot.idle = 0; }
+        if (shot.name && (f.time > shot.until || cdHold > 0 || !shotsOn() || f.status !== 'running')) { if (shot.want === shot.name) { shot.want = null; shot.wait = 0; shot.now = cdHold > 0; } }
+        if (shot.want !== shot.name) {
+          shot.wait += dt;
+          if (shot.now || onBeat || shot.wait > 0.7) { shot.name = shot.want; shot.until = f.time + shot.hold; shot.now = false; shot.cut = true; }
+        }
+        const T = rig.target;
+        if (shot.name) {
+          const S = SHOTS[shot.name], dr = (f.time - (shot.until - shot.hold)) * 0.012 * k;      // una deriva lentísima: el plano no está muerto
+          T.position.set(S.p[0] + dr, S.p[1], S.p[2] + dr * 0.6); T.lookAt.set(S.l[0], S.l[1], S.l[2]); T.fov = S.fov; T.shift.set(0, 0);
+        } else if (camB.fov) { T.fov = camB.fov; T.shift.set(camB.sx || 0, camB.sy || 0); }
+        if (shot.cut) { shot.cut = false; rig.snap(); }
       }
       // color: en marcha sigue al del tramo; al cambiar ya se ha puesto el nuevo (el del núcleo tarda 1,5 s en llegar)
       if (!colInit) { colNow.copy(f.accent); colInit = true; }
@@ -463,6 +501,7 @@ export async function createTheme(ctx) {
         // cambio de tramo: la sala ya es del color nuevo y estalla (un destello que se apaga en ~0,7 s; nada de parpadeos)
         gateFlash = 1; cdHold = 0; post.pulse(0.09, 1.5);
         if (front < 90) { colNow.copy(colNext); colHold = 2.2; front = 99; }
+        askShot('tres', 8, true);                     // el corte, dentro del estallido
       }
       else if (type === 'voice') {
         // { level } puntual, o { dur, env (Uint8Array/array 0..255 o 0..1), rate (muestras/s) } de un clip que empieza ahora
@@ -479,6 +518,7 @@ export async function createTheme(ctx) {
             : /^(up|sprintpre|inclup|hrlow|wslow)/.test(id) ? 'sube' : /^(down|recoverpre|incldown|hrhigh|wfast)/.test(id) ? 'baja'
             : /^(hard|last30|last10|now_sprint|now_fast|now_run|resume)/.test(id) ? 'animo' : /^(good|halfseg|finish)/.test(id) ? 'bien'
             : /^hydration/.test(id) ? 'agua' : /^(now_jog|now_walk|now_cooldown|cooldownstart)/.test(id) ? 'calma' : /^checkin/.test(id) ? 'duda' : 'talk';
+          if (gKind === 'pecho' || gKind === 'alto' || gKind === 'brazos') askShot('perfil', Math.max(4.5, data.dur + 1.5));   // la postura se ve de perfil
         } else if (data && data.stop) voice = null;
       } else if (type === 'hr') {
         // dos remitentes: el marcador de Lucía ({ bpm, zone, hrMax }) y el pulso grande del HUD ({ bpm, min, max } = franja
@@ -487,13 +527,15 @@ export async function createTheme(ctx) {
         if (data && 'zone' in data) { hr.zone = Number(data.zone) || 0; hr.max = Number(data.hrMax ?? data.max) || hr.max; hr.st = typeof data.st === 'string' ? data.st : ''; }
       }
       else if (type === 'head') { headFn = typeof data?.pose === 'function' ? data.pose : null; }
+      else if (type === 'shots') { shot.on = !!data?.on; }
+      else if (type === 'shot') { askShot(String(data?.name || ''), Number(data?.hold) || 6, !!data?.now); }
       else if (type === 'cadence') { cad.spm = Number(data?.spm) || 0; cad.at = inst._time; }
       else if (type === 'seek') { voice = null; cdHold = 0; auto.t = 9; lift.t = 9; lift.next = 10; colInit = false; colHold = 0; front = 99; }
       else if (type === 'finish') { post.pulse(0.06, 2.5); lift.t = 9; lift.dur = 0; raiseArms({ dur: 4.6, ang: 160, flex: 14, open: 0, kind: 'win' }); }   // ¡hecho!: los dos puños arriba
       room?.event?.(type, data);
     },
     dispose() { room?.dispose?.(); },
-    _time: 0, _debug: { get v() { return v; }, get phase() { return phase; }, get body() { return body; }, P, out, charU, cad },
+    _time: 0, _debug: { get v() { return v; }, get phase() { return phase; }, get body() { return body; }, P, out, charU, cad, shot },
   };
   const upd = inst.update;
   inst.update = (f) => { inst._time = f.time; upd(f); };
