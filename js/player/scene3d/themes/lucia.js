@@ -230,6 +230,18 @@ export async function createTheme(ctx) {
     mark.position.set(0, BELT_Z + 0.806, 0.952); mark.renderOrder = 6; root.add(mark);
   } catch { /* sin texto: la consola se queda con sus filos */ }
 
+  // versión deportiva: el nombre en la cinturilla de la malla, como en una prenda de verdad (un rótulo pequeño cosido al
+  // hueso de la cintura; solo si el cuerpo trae ropa)
+  if (body.head.kit) {
+    try {
+      const tag = ctx.textPlane('RITMUP', { size: 64, weight: 800, tracking: 0.30, height: 0.0100, intensity: 0.5, pad: 0.2 });
+      const holder = new THREE.Group(); holder.rotation.x = Math.PI / 2; holder.position.set(0, -0.1125, body.head.kit.zTop - 0.0135);
+      holder.add(tag); tag.renderOrder = 6;
+      body.mesh.add(holder); body.mesh.updateMatrixWorld(true);
+      body.bones[body.byName.spine_01].attach(holder);
+    } catch { /* sin rótulo */ }
+  }
+
   // ── estado vivo
   const P = {};
   const out = new Float32Array(NB * 16);
@@ -248,6 +260,8 @@ export async function createTheme(ctx) {
   const lift = { t: 9, dur: 0, ang: 150, flex: 12, open: 1, pump: 0, v: 0, next: 10, kind: 'breath' };
   const raiseArms = (o) => { if (lift.t < lift.dur) return; Object.assign(lift, { t: 0, pump: 0, ...o }); };
   const look = { yaw: 0, pitch: 0 };
+  // tu cadencia real (evento 'cadence' { spm }, la mide el Apple Watch): Lucía pisa a tu ritmo; sin ella, la de la fórmula
+  const cad = { spm: 0, at: -99, v: 0, k: 0 };
   // el color de la sala lo lleva el tema: el del tramo (colNow) y el del que viene (colNext), que entra por el fondo en los
   // últimos segundos y avanza hacia ti luz a luz (front, en metros de sala); en el cambio, un estallido (burst)
   const colNow = new THREE.Color(), colNext = new THREE.Color(); let colInit = false, colHold = 0, front = 99, tick = 0;
@@ -295,6 +309,16 @@ export async function createTheme(ctx) {
       const rate = target > v ? 1.6 : 2.6;
       v += clamp(target - v, -rate * dt, rate * dt);
       gaitParams(v, P);
+      // … y si el reloj está midiendo tus pasos, su zancada es la tuya (la fórmula sube la cadencia con la velocidad; tú
+      // puedes llevar la misma a 8 que a 13 km/h). Solo con lectura reciente y creíble; entra y sale sin saltos.
+      {
+        const lab = globalThis.__LUCIA_CAD, spm = lab != null ? Number(lab) || 0 : cad.spm;
+        const fresh = (lab != null || inst._time - cad.at < 12) && spm >= 90 && spm <= 215 && v > 3 && Math.abs(spm - P.cad) < 45;
+        if (fresh) cad.v = cad.v > 0 ? damp(cad.v, spm, 1.2, dt) : spm;
+        cad.k = damp(cad.k, fresh ? 1 : 0, 1.5, dt);
+        if (cad.k < 0.01) cad.v = 0;
+        else if (cad.v > 0) { P.cad += (cad.v - P.cad) * cad.k; P.T = 120 / P.cad; }
+      }
       phase = (phase + (v > 0.2 ? dt / P.T : 0)) % 1;
 
       // voz: nivel 0..1 (de la envolvente del clip que suena, o del evento) → ecualizador y cabeceo
@@ -463,12 +487,13 @@ export async function createTheme(ctx) {
         if (data && 'zone' in data) { hr.zone = Number(data.zone) || 0; hr.max = Number(data.hrMax ?? data.max) || hr.max; hr.st = typeof data.st === 'string' ? data.st : ''; }
       }
       else if (type === 'head') { headFn = typeof data?.pose === 'function' ? data.pose : null; }
+      else if (type === 'cadence') { cad.spm = Number(data?.spm) || 0; cad.at = inst._time; }
       else if (type === 'seek') { voice = null; cdHold = 0; auto.t = 9; lift.t = 9; lift.next = 10; colInit = false; colHold = 0; front = 99; }
       else if (type === 'finish') { post.pulse(0.06, 2.5); lift.t = 9; lift.dur = 0; raiseArms({ dur: 4.6, ang: 160, flex: 14, open: 0, kind: 'win' }); }   // ¡hecho!: los dos puños arriba
       room?.event?.(type, data);
     },
     dispose() { room?.dispose?.(); },
-    _time: 0, _debug: { get v() { return v; }, get phase() { return phase; }, get body() { return body; }, P, out, charU },
+    _time: 0, _debug: { get v() { return v; }, get phase() { return phase; }, get body() { return body; }, P, out, charU, cad },
   };
   const upd = inst.update;
   inst.update = (f) => { inst._time = f.time; upd(f); };

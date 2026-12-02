@@ -10,7 +10,7 @@ const VERT = /* glsl */ `
 #include <skinning_pars_vertex>
 attribute vec4 aF;                   // F (m, >0 carcasa), P (m a la costura), G (filo de luz 0..1), oclusión
 attribute vec3 aUvM;                 // u, v (visor), material (0 cuerpo, 1 pelo, 2 visor)
-varying vec3 vN, vW;
+varying vec3 vN, vW, vRest;
 varying vec4 vF;
 varying vec3 vUvM;
 void main() {
@@ -22,7 +22,7 @@ void main() {
   vec4 wp = modelMatrix * vec4(transformed, 1.0);
   vW = wp.xyz;
   vN = normalize(mat3(modelMatrix) * objectNormal);
-  vF = aF; vUvM = aUvM;
+  vF = aF; vUvM = aUvM; vRest = position;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
@@ -32,8 +32,9 @@ uniform float uGlow, uTime, uTalk, uDigit, uDigitK, uBlink, uLevel, uBpm, uHrPh,
 uniform vec3 uHrCol;
 uniform float uBars[${BARS}];
 uniform vec3 uVozCol;
+uniform vec3 uKit;                   // ropa (versión deportiva): altura de la cintura, del bajo de la malla y 1 si lleva ropa
 uniform vec2 uLook;                  // hacia dónde mira (−1..1): lo de la máscara se desplaza un poco, como unos ojos
-varying vec3 vN, vW;
+varying vec3 vN, vW, vRest;
 varying vec4 vF;
 varying vec3 vUvM;
 ENV_CHUNK
@@ -90,12 +91,34 @@ void main() {
     vec3 f0 = vec3(0.045, 0.047, 0.052);
     vec3 jc = envCol(R, RFIBER) * (f0 + (1.0 - f0) * fres) * mix(0.25, 1.0, ao) + envCol(N, 1.0) * vec3(0.012) * ao;
     col = mix(jc, sc, shell);
+    // ROPA (versión deportiva): tejido técnico mate sobre el cuerpo. Camiseta del color de la zona y malla grafito; las
+    // bandas (cinturilla, dobladillos) son rectas porque se miden en la postura de reposo; ribete reflectante en los cantos.
+    float cloth = step(0.025, P) * (1.0 - shell) * uKit.z;
+    if (cloth > 0.5) {
+      float z = vRest.z, zT = uKit.x, zH = uKit.y;
+      float aw = fwidth(z) * 1.2 + 0.0004;
+      float top = smoothstep(zT - aw, zT + aw, z);
+      vec3 kc = mix(vec3(0.030, 0.031, 0.035), uZone * 0.36 + vec3(0.022), top);        // malla grafito · camiseta en el tono de la zona, teñido profundo
+      // cinturilla elástica (2,6 cm, con canalé fino) y dobladillos
+      float wb = smoothstep(zT - 0.026 - aw, zT - 0.026 + aw, z) * (1.0 - top);
+      kc = mix(kc, vec3(0.062, 0.064, 0.070) * (0.86 + 0.14 * sin(z * 2600.0)), wb);
+      float hemT = top * (1.0 - smoothstep(zT + 0.011 - aw, zT + 0.011 + aw, z));
+      kc *= 1.0 - 0.28 * hemT;
+      float hemS = (1.0 - top) * (1.0 - smoothstep(zH + 0.017 - aw, zH + 0.017 + aw, z));
+      kc = mix(kc, vec3(0.055, 0.057, 0.062), hemS);
+      // punto técnico: una trama muy fina que se pierde con la distancia
+      float kn = sin((vRest.x + vRest.z) * 1500.0) * sin((vRest.x - vRest.z) * 1500.0 + vRest.y * 900.0);
+      kc *= 1.0 + 0.10 * kn * (1.0 - smoothstep(0.0010, 0.0030, fwidth(vRest.z)));
+      vec3 cc = envCol(N, 1.0) * kc * (0.30 + 0.70 * ao) * 2.4 + envCol(N, 1.0) * fres * 0.06 + envCol(R, 0.8) * 0.018 * ao;
+      // ribete reflectante (1,6 mm) en la cinturilla y en el bajo de la malla: devuelve la luz hacia quien mira
+      float pipe = (1.0 - smoothstep(0.0008, 0.0008 + aw, abs(z - (zT - 0.026)))) + (1.0 - smoothstep(0.0008, 0.0008 + aw, abs(z - (zH + 0.017))));
+      cc += vec3(0.62, 0.66, 0.70) * min(pipe, 1.0) * (0.25 + 0.75 * nv * nv) * envCol(N, 1.0) * 3.0;
+      col = cc;
+    }
     // canto de la carcasa: sombra en la junta pegada al borde (relieve) y un filo claro en el canto
     col *= 1.0 - 0.6 * exp(-max(-F, 0.0) / 0.0022) * (1.0 - shell);
     col += envCol(R, 0.2) * 0.25 * exp(-abs(F - 0.0006) / 0.0005) * shell;
-    // costuras de diseño y filo de luz del color de la zona
-    float groove = (1.0 - smoothstep(0.0007, 0.0014, P)) * shell;
-    col = mix(col, col * 0.12, groove);
+    // filo de luz del color de la zona
     // marcador de pulso: una ventana rehundida en el propio pecho (coordenadas en metros sobre la superficie)
     {
       vec2 p = (vUvM.xy - 0.5) * 0.40;
@@ -188,7 +211,7 @@ export async function createBody(ctx, { base, ENV, U }) {
     nor[i * 3] = d.getInt8(o + 12); nor[i * 3 + 1] = d.getInt8(o + 13); nor[i * 3 + 2] = d.getInt8(o + 14);
     aU[i * 3 + 2] = d.getUint8(o + 15);
     for (let k = 0; k < 4; k++) { si[i * 4 + k] = d.getUint8(o + 16 + k); sw[i * 4 + k] = d.getUint8(o + 20 + k); }
-    aF[i * 4] = (d.getInt16(o + 24, true) / 32767) * head.fScale; aF[i * 4 + 1] = (d.getUint16(o + 26, true) / 65535) * head.pScale;
+    aF[i * 4] = (d.getInt16(o + 24, true) / 32767) * head.fScale; aF[i * 4 + 1] = head.kit ? (d.getUint16(o + 26, true) / 65535) * head.pScale : 0;
     aF[i * 4 + 2] = d.getUint8(o + 28) / 255; aF[i * 4 + 3] = d.getUint8(o + 29) / 255;
     aU[i * 3] = d.getUint8(o + 30) / 255; aU[i * 3 + 1] = d.getUint8(o + 31) / 255;
   }
@@ -219,7 +242,7 @@ export async function createBody(ctx, { base, ENV, U }) {
   rig.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(bones);
   const mesh = new THREE.SkinnedMesh(g, new THREE.ShaderMaterial({
-    uniforms: U, vertexShader: VERT, side: THREE.DoubleSide,
+    uniforms: Object.assign(U, { uKit: { value: new THREE.Vector3(head.kit?.zTop || 0, head.kit?.zHem || 0, head.kit ? 1 : 0) } }), vertexShader: VERT, side: THREE.DoubleSide,
     fragmentShader: FRAG.replace('ENV_CHUNK', ENV).replace('OUTPUT_CHUNK', ctx.shaders.OUTPUT),
   }));
   mesh.frustumCulled = false;

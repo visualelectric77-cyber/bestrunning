@@ -2086,6 +2086,9 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (cache.lxHr !== key || cache.lxN % 12 === 0) { cache.lxHr = key; sceneEvent('hr', { bpm, zone: z, hrMax: Number(getState().profile?.hrMax) || 0, st }); }
     // … y tu cabeza, si la app la sigue: en este mundo, acercarte a la pantalla acerca la cámara a Lucía
     if (cache.lxN % 12 === 1) sceneEvent('head', { pose: headPoseNow });
+    // … y tu cadencia, si el Watch la mide (la misma del chip «172 p/min»): Lucía pisa a tu ritmo, no al de una fórmula
+    const spm = speedTrack ? Number(speedTrack.view(Date.now())?.cadence) || 0 : 0;
+    if (spm > 0 && (cache.lxCad !== spm || cache.lxN % 4 === 0)) { cache.lxCad = spm; sceneEvent('cadence', { spm }); }
   }
   /** ¿Lleva el marcador del box? (con vídeo de YouTube o sin 3D no hay mundo: el marcador de siempre). */
   function boxHudOn() {
