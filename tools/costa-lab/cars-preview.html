@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>costa-lab · coches</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #hud { position: fixed; left: 8px; top: 6px; font: 12px/1.35 ui-monospace, Menlo, monospace; color: #fff; text-shadow: 0 1px 2px #000; white-space: pre; pointer-events: none; }
+  #bar { position: fixed; right: 8px; top: 6px; display: flex; gap: 4px; flex-wrap: wrap; max-width: 60vw; justify-content: flex-end; }
+  #bar button { font: 12px ui-monospace, Menlo, monospace; background: #0008; color: #fff; border: 1px solid #fff5; border-radius: 4px; padding: 3px 7px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<div id="bar"></div>
+<script type="module">
+// Banco de pruebas de tools/costa-lab/cars.js. Los cuatro coches en near y far, sobre asfalto, con un cielo de
+// amanecer generado por código (PMREM) y sol bajo.
+//   ?view=front34|rear34|side|front|rear|top|ped|street   &lod=near|far   &c=0…   &wire=1   &head=1&tail=1   &hud=0
+// Desde fuera (CDP): await carsLab.setView({ view, lod, c, wire, head, tail })
+import * as THREE from '../../js/vendor/three/build/three.module.min.js';
+
+const q = new URLSearchParams(location.search);
+const M = await import(`./cars.js?v=${Date.now()}`);
+const { CAR_COLORS } = M;
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.8;
+renderer.shadowMap.enabled = q.get('shadows') !== '0';
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+const SUN = new THREE.Vector3(0.74, 0.25, -0.5).normalize();
+
+// ── cielo de amanecer (degradado cálido + halo del sol) ──
+function skyMesh() {
+  return new THREE.Mesh(new THREE.SphereGeometry(900, 48, 24), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { uSun: { value: SUN } },
+    vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      varying vec3 vD; uniform vec3 uSun;
+      void main() {
+        vec3 d = normalize(vD);
+        float h = clamp(d.y, -1.0, 1.0);
+        vec3 zen = vec3(0.1, 0.19, 0.42), mid = vec3(0.36, 0.45, 0.6), hor = vec3(0.95, 0.6, 0.36);
+        vec3 c = mix(hor, mid, smoothstep(0.0, 0.22, h));
+        c = mix(c, zen, smoothstep(0.15, 0.9, h));
+        float sd = max(dot(d, normalize(uSun)), 0.0);
+        c += vec3(1.6, 0.9, 0.4) * pow(sd, 6.0) * 0.5 + vec3(3.0, 2.0, 1.1) * pow(sd, 60.0) + vec3(40.0, 30.0, 18.0) * smoothstep(0.9993, 0.9998, sd);
+        // lejos del sol, el horizonte es más frío
+        c = mix(c, c * vec3(0.72, 0.8, 1.0), (1.0 - sd) * 0.45 * (1.0 - smoothstep(0.0, 0.5, h)));
+        vec3 gnd = vec3(0.07, 0.068, 0.07);
+        c = mix(gnd, c, smoothstep(-0.02, 0.01, h));
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+  }));
+}
+scene.add(skyMesh());
+{
+  const envScene = new THREE.Scene();
+  envScene.add(skyMesh());
+  const pm = new THREE.PMREMGenerator(renderer);
+  scene.environment = pm.fromScene(envScene, 0, 1, 2000).texture;
+  pm.dispose();
+}
+
+const sun = new THREE.DirectionalLight(0xffc48a, 3.6);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
+scene.add(sun, sun.target);
+
+// ── asfalto (ruido en canvas, sin azar: LCG con semilla fija) ──
+{
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 256;
+  const g = cv.getContext('2d');
+  const im = g.createImageData(256, 256);
+  let s = 12345;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < 256 * 256; i++) { const v = 96 + rnd() * 60 + (rnd() > 0.97 ? 50 : 0); im.data[i * 4] = v; im.data[i * 4 + 1] = v; im.data[i * 4 + 2] = v * 1.02; im.data[i * 4 + 3] = 255; }
+  g.putImageData(im, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(700, 700);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshStandardMaterial({ map: tex, color: 0xa0a0a4, roughness: 0.93, metalness: 0 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(90, 0, 150);
+  ground.receiveShadow = true;
+  scene.add(ground);
+}
+
+// ── coches ──
+const cars = M.createCarGeometries(THREE);
+const TYPES = Object.keys(cars);
+const mat = M.carMaterial(THREE, {});
+const shMat = M.carShadowMaterial ? M.carShadowMaterial(THREE, {}) : null;
+if (q.get('chain') === '1') {
+  // prueba de encadenado: lo mismo que hará el mundo (guardar el onBeforeCompile previo, llamarlo y añadir lo suyo)
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey;
+  const U = { uTestHaze: { value: 0.25 } };
+  mat.onBeforeCompile = (sh, r) => {
+    prev?.call(mat, sh, r);
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader.replace('#include <project_vertex>', 'transformed.y += 0.0;\n#include <project_vertex>');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uTestHaze;')
+      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.9, 0.62, 0.42), uTestHaze);\n#include <fog_fragment>');
+  };
+  mat.customProgramCacheKey = () => `${prevKey ? prevKey.call(mat) : ''}|prueba`;
+}
+if (q.get('single') === '1') {
+  // prueba sin instancias: Mesh normal con material.color
+  const m2 = M.carMaterial(THREE, { color: 0x8f1a1c, head: 1, tail: 1 });
+  const one = new THREE.Mesh(cars.hatch.near, m2);
+  one.position.set(-3.2, 0, 0.5);
+  one.castShadow = one.receiveShadow = true;
+  scene.add(one);
+}
+const CAP = 48;
+const meshes = {};
+for (const t of TYPES) {
+  meshes[t] = {};
+  for (const lod of ['near', 'far']) {
+    const im = new THREE.InstancedMesh(cars[t][lod], mat, CAP);
+    im.castShadow = im.receiveShadow = true;
+    im.frustumCulled = false;
+    im.setColorAt(0, new THREE.Color(1, 1, 1));
+    scene.add(im);
+    meshes[t][lod] = im;
+  }
+  const sm = new THREE.InstancedMesh(M.carShadowGeometry(THREE, cars[t]), shMat, CAP);
+  sm.frustumCulled = false;
+  sm.renderOrder = 2;
+  scene.add(sm);
+  meshes[t].shadow = sm;
+}
+
+const SLOT = 60; // separación de los puestos del «estudio»
+const STREET_Z = 300;
+const PED = new THREE.Vector3(8.5, 1.65, STREET_Z);
+const state = { view: q.get('view') || 'front34', lod: q.get('lod') || 'near', c: Number(q.get('c') || 0), wire: q.get('wire') === '1', head: Number(q.get('head') || 0), tail: Number(q.get('tail') || 0), hud: q.get('hud') !== '0', car: q.get('car') || '' };
+const STUDIO_COLORS = [[0, 5, 17, 1], [15, 9, 12, 3], [8, 13, 4, 0], [18, 0, 16, 2]];
+
+function layout() {
+  const lists = {};
+  for (const t of TYPES) lists[t] = { near: [], far: [] };
+  TYPES.forEach((t, i) => {
+    lists[t][state.lod].push({ x: i * SLOT, z: 0, ry: 0, col: CAR_COLORS[STUDIO_COLORS[state.c % STUDIO_COLORS.length][i]] });
+  });
+  // calle: fila aparcada (x = 0) y dos carriles (x = −3,3 hacia −z; x = −6,7 hacia +z)
+  const put = (t, x, z, ry, k) => {
+    const d = Math.hypot(x - PED.x, z - PED.z);
+    lists[t][d < 32 ? 'near' : 'far'].push({ x, z, ry, col: CAR_COLORS[(k * 7 + 3) % CAR_COLORS.length] });
+  };
+  const order = ['hatch', 'suv', 'sedan', 'hatch', 'van', 'suv', 'hatch', 'sedan'];
+  let z = STREET_Z + 14;
+  for (let k = 0; k < 20; k++) { const t = order[k % order.length]; put(t, 0, z, 0, k); z -= cars[t].length / 2 + 0.7 + cars[order[(k + 1) % order.length]].length / 2; }
+  [[-9, 'sedan'], [-24, 'hatch'], [-52, 'van'], [-80, 'suv']].forEach(([dz, t], k) => put(t, -3.3, STREET_Z + dz, 0, k + 31));
+  [[-2, 'suv'], [-17, 'hatch'], [-40, 'sedan'], [-70, 'hatch']].forEach(([dz, t], k) => put(t, -6.7, STREET_Z + dz, Math.PI, k + 47));
+  const m4 = new THREE.Matrix4(), col = new THREE.Color();
+  for (const t of TYPES) {
+    const all = [];
+    for (const lod of ['near', 'far']) {
+      const im = meshes[t][lod];
+      const L = lists[t][lod];
+      im.count = L.length;
+      L.forEach((o, n) => { m4.makeRotationY(o.ry).setPosition(o.x, 0, o.z); im.setMatrixAt(n, m4); im.setColorAt(n, col.setHex(o.col)); all.push(o); });
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    }
+    const sm = meshes[t].shadow;
+    sm.count = all.length;
+    all.forEach((o, n) => { m4.makeRotationY(o.ry).setPosition(o.x, 0, o.z); sm.setMatrixAt(n, m4); });
+    sm.instanceMatrix.needsUpdate = true;
+  }
+}
+
+const cam = new THREE.PerspectiveCamera(40, 1, 0.1, 2500);
+// vistas de estudio: [posición relativa al coche, mira a, fov]
+const VIEWS = {
+  front34: [[3.7, 1.45, -4.6], [0, 0.62, 0], 34],
+  rear34: [[3.9, 1.45, 4.8], [0, 0.62, 0], 34],
+  side: [[9.5, 1.05, 0], [0, 0.75, 0], 30],
+  shade: [[-9.5, 1.05, 0.5], [0, 0.75, 0], 30],
+  front: [[0.6, 1.1, -7], [0, 0.7, 0], 26],
+  rear: [[0.6, 1.1, 7], [0, 0.7, 0], 26],
+  top: [[0.4, 9, 0.3], [0, 0, 0], 34],
+  low: [[2.6, 0.5, -2.9], [0.3, 0.5, -0.6], 40],
+  ped: [[12, 1.65, -2.5], [0, 0.75, 0], 22],
+};
+
+function setSun(cx, cz, half) {
+  sun.target.position.set(cx, 0, cz);
+  sun.position.copy(sun.target.position).addScaledVector(SUN, 120);
+  const c = sun.shadow.camera;
+  c.left = -half; c.right = half; c.top = half; c.bottom = -half; c.near = 1; c.far = 300;
+  c.updateProjectionMatrix();
+  sun.target.updateMatrixWorld();
+}
+
+function render() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  mat.wireframe = state.wire;
+  mat.userData.car.uHead.value = state.head;
+  mat.userData.car.uTail.value = state.tail;
+  layout();
+  renderer.setScissorTest(true);
+  if (state.view === 'street' || state.view === 'street2') {
+    setSun(-2, STREET_Z - 25, 60);
+    renderer.setViewport(0, 0, w, h); renderer.setScissor(0, 0, w, h);
+    cam.fov = 50; cam.aspect = w / h; cam.updateProjectionMatrix();
+    cam.position.copy(PED);
+    if (state.view === 'street') cam.lookAt(-4, 0.2, STREET_Z - 13); else cam.lookAt(-3, 0.3, STREET_Z + 1);
+    renderer.render(scene, cam);
+  } else {
+    const v = VIEWS[state.view] || VIEWS.front34;
+    const one = TYPES.indexOf(state.car);
+    const list = one >= 0 ? [one] : [0, 1, 2, 3];
+    list.forEach((i, n) => {
+      const cols = list.length > 1 ? 2 : 1, rws = list.length > 1 ? 2 : 1;
+      const vw = Math.floor(w / cols), vh = Math.floor(h / rws);
+      const vx = (n % cols) * vw, vy = (rws - 1 - Math.floor(n / cols)) * vh;
+      renderer.setViewport(vx, vy, vw, vh); renderer.setScissor(vx, vy, vw, vh);
+      setSun(i * SLOT, 0, 7);
+      cam.fov = v[2]; cam.aspect = vw / vh; cam.updateProjectionMatrix();
+      cam.position.set(i * SLOT + v[0][0], v[0][1], v[0][2]);
+      cam.lookAt(i * SLOT + v[1][0], v[1][1], v[1][2]);
+      renderer.render(scene, cam);
+    });
+  }
+  const hud = document.getElementById('hud');
+  hud.style.display = state.hud ? '' : 'none';
+  hud.textContent = `${state.view} · ${state.lod} · c${state.c}${state.wire ? ' · malla' : ''}\n` + TYPES.map((t) => {
+    const c = cars[t];
+    return `${t.padEnd(6)} near ${String(c.near.userData.triangles).padStart(4)} tri · far ${String(c.far.userData.triangles).padStart(3)} tri · ${c.length.toFixed(2)} × ${c.width.toFixed(2)} × ${c.height.toFixed(2)} m`;
+  }).join('\n');
+}
+
+const stats = {};
+for (const t of TYPES) stats[t] = { near: cars[t].near.userData.triangles, far: cars[t].far.userData.triangles, nearVerts: cars[t].near.userData.vertices, farVerts: cars[t].far.userData.vertices, length: +cars[t].length.toFixed(3), width: +cars[t].width.toFixed(3), height: +cars[t].height.toFixed(3) };
+
+window.carsLab = {
+  ready: false, stats, THREE, cars, renderer, scene, mat,
+  async setView(o = {}) { Object.assign(state, o); render(); await new Promise((r) => setTimeout(r, 60)); return { ...state }; },
+};
+const bar = document.getElementById('bar');
+if (state.hud) {
+  for (const v of [...Object.keys(VIEWS), 'street', 'street2']) { const b = document.createElement('button'); b.textContent = v; b.onclick = () => window.carsLab.setView({ view: v }); bar.appendChild(b); }
+  const mk = (txt, fn) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = fn; bar.appendChild(b); };
+  mk('near/far', () => window.carsLab.setView({ lod: state.lod === 'near' ? 'far' : 'near' }));
+  mk('color', () => window.carsLab.setView({ c: state.c + 1 }));
+  mk('malla', () => window.carsLab.setView({ wire: !state.wire }));
+  mk('luces', () => window.carsLab.setView({ head: state.head ? 0 : 1, tail: state.tail ? 0 : 1 }));
+}
+window.addEventListener('resize', render);
+render();
+window.carsLab.ready = true;
+</script>
+</body>
+</html>

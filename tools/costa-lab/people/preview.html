@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gente del paseo · prueba</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d12; color: #e9e9ee; font: 13px/1.4 -apple-system, system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #bar { position: fixed; left: 10px; top: 10px; display: flex; gap: 6px; flex-wrap: wrap; max-width: 96vw; z-index: 5; }
+  #bar button { font: inherit; color: inherit; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.2); border-radius: 8px; padding: 5px 9px; cursor: pointer; }
+  #bar button.on { background: rgba(255,159,10,.3); border-color: #ff9f0a; }
+  #info { position: fixed; left: 10px; bottom: 8px; font: 11px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.7); white-space: pre; z-index: 5; }
+  .hud0 #bar, .hud0 #info { display: none; }
+</style>
+</head>
+<body>
+<div id="bar"></div><div id="info"></div>
+<script type="module">
+// Página de prueba de la gente (crowd.js). Consulta: ?view=fila|paseo|cerca &dir=frente|espalda|lado &sun=contra|frente|lado
+//   &t=segundos (congela el tiempo: capturas repetibles) &move=1 (en la fila, que avancen de verdad) &hud=0 &lod=0|1 (fuerza el nivel)
+// Consola: await P.set({ view, dir, sun, t, cam: [x,y,z], look: [x,y,z], fov }) · await P.bench(200)
+import * as THREE from '../../../js/vendor/three/build/three.module.min.js';
+import { loadPeople, createCrowd, makeOutfit, rng } from './crowd.js';
+
+const q = new URLSearchParams(location.search);
+const S = { view: q.get('view') || 'fila', dir: q.get('dir') || 'frente', sun: q.get('sun') || 'contra', t: q.has('t') ? +q.get('t') : null, move: q.get('move') === '1',
+  lod: q.has('lod') ? +q.get('lod') : null, clip: q.get('clip'), sex: q.get('sex'), l0n: q.has('l0n') ? +q.get('l0n') : null, vary: q.get('vary') === '1', cam: null, look: null, fov: null, shadows: q.get('shadows') !== '0', exposure: +(q.get('exp') || 1) };
+if (q.get('hud') === '0') document.body.classList.add('hud0');
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 400);
+let rt = null;
+
+// ── cielo, suelo y bancos: lo justo para juzgar a la gente (el mundo de verdad lo pone paseo.js) ──
+const sun = { dir: new THREE.Vector3(), col: new THREE.Color(), up: new THREE.Color(), down: new THREE.Color() };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, uniforms: { uSunDir: { value: sun.dir }, uSunCol: { value: sun.col } },
+  vertexShader: 'varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * viewMatrix * vec4(position + cameraPosition, 1.0); }',
+  fragmentShader: `uniform vec3 uSunDir, uSunCol; varying vec3 vD;
+    void main(){ vec3 d = normalize(vD); float h = max(d.y, 0.0); float s = max(dot(d, normalize(uSunDir)), 0.0);
+      vec3 c = mix(vec3(1.25, 0.86, 0.60), vec3(0.20, 0.36, 0.72), pow(h, 0.45));
+      c = mix(c, vec3(0.16, 0.20, 0.27), smoothstep(0.0, -0.06, d.y));                     // el mar, a contraluz
+      c += uSunCol * (0.10 * pow(s, 6.0) + 0.9 * pow(s, 60.0) + 14.0 * smoothstep(0.9993, 0.9997, s));
+      gl_FragColor = vec4(c, 1.0); }`,
+}));
+sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+const groundMat = new THREE.ShaderMaterial({
+  uniforms: { uSunDir: { value: sun.dir }, uSunCol: { value: sun.col }, uSkyUp: { value: sun.up } },
+  vertexShader: 'varying vec3 vW; void main(){ vW = position; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 uSunDir, uSunCol, uSkyUp; varying vec3 vW;
+    void main(){ vec2 g = abs(fract(vW.xz) - 0.5); float w = fwidth(vW.x) + fwidth(vW.z);
+      float joint = smoothstep(0.5 - 0.012 - w, 0.5 - 0.004, max(g.x, g.y));
+      vec2 id = floor(vW.xz); float v = fract(sin(dot(id, vec2(12.99, 78.23))) * 43758.5);
+      vec3 alb = mix(vec3(0.46, 0.40, 0.33), vec3(0.54, 0.48, 0.41), v) * (1.0 - 0.45 * joint);
+      vec3 L = normalize(uSunDir); vec3 V = normalize(cameraPosition - vW);
+      vec3 c = alb * (uSunCol * max(L.y, 0.0) + uSkyUp);
+      c += uSunCol * 0.35 * pow(max(dot(normalize(L + V), vec3(0.0, 1.0, 0.0)), 0.0), 220.0) * (1.0 - joint);   // brillo rasante
+      float fog = 1.0 - exp(-length(cameraPosition - vW) * 0.012);
+      c = mix(c, vec3(1.1, 0.80, 0.58) * 0.9, fog * 0.7);
+      gl_FragColor = vec4(c, 1.0); }`,
+});
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), groundMat); ground.renderOrder = -5; scene.add(ground);
+const benchMat = new THREE.ShaderMaterial({ uniforms: { uSunDir: { value: sun.dir }, uSunCol: { value: sun.col }, uSkyUp: { value: sun.up } },
+  vertexShader: 'varying vec3 vN; void main(){ vN = normal; gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform vec3 uSunDir, uSunCol, uSkyUp; varying vec3 vN; void main(){ vec3 N = normalize(vN); gl_FragColor = vec4(vec3(0.34, 0.25, 0.17) * (uSunCol * max(dot(N, normalize(uSunDir)), 0.0) + uSkyUp * (0.6 + 0.4 * N.y)), 1.0); }' });
+const benches = new THREE.Group(); scene.add(benches);
+function bench(x, z, seat, heading) {
+  const g = new THREE.Group();
+  const top = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.06, 0.46), benchMat); top.position.set(0, seat - 0.03, 0); g.add(top);
+  for (const sx of [-0.7, 0.7]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, seat - 0.06, 0.4), benchMat); leg.position.set(sx, (seat - 0.06) / 2, 0); g.add(leg); }
+  const back = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.36, 0.05), benchMat); back.position.set(0, seat + 0.32, -0.25); g.add(back);
+  g.position.set(x, 0, z); g.rotation.y = heading; benches.add(g);
+}
+
+// ── la gente ──
+const people = await loadPeople(THREE, '../out/people/');
+const air = { uFogCol: { value: new THREE.Color(1.1, 0.8, 0.58) }, uFogK: { value: 0.012 } };
+const crowd = createCrowd(THREE, people, {
+  max: 64, uniforms: air,
+  airGLSL: 'uniform vec3 uFogCol; uniform float uFogK; vec3 crowdAir(vec3 col, vec3 w) { float f = 1.0 - exp(-length(cameraPosition - w) * uFogK); return mix(col, uFogCol * 0.9, f * 0.7); }',
+});
+// sombras proyectadas: la MISMA gente (mismos atributos de instancia), aplastada contra el suelo en la dirección del sol
+const shadow = createCrowd(THREE, people, {
+  shadow: true, share: crowd,
+  worldGLSL: 'vec3 crowdWorld(vec3 w) { vec3 L = normalize(uSunDir); float k = max(w.y, 0.0) / max(L.y, 0.05); return vec3(w.x - L.x * k, 0.004, w.z - L.z * k); }',
+  material: { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.ConstantColorFactor,
+    blendColor: new THREE.Color(0.42, 0.44, 0.52), stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp },
+});
+for (const m of shadow.meshes) { m.renderOrder = -2; scene.add(m); }
+for (const m of crowd.meshes) scene.add(m);
+for (const u of [crowd.uniforms]) { u.uSunDir.value = sun.dir; u.uSunCol.value = sun.col; u.uSkyUp.value = sun.up; u.uSkyDown.value = sun.down; }
+for (const m of shadow.meshes) m.material.uniforms.uSunDir.value = sun.dir;
+
+// ── escenas de prueba: cada persona = { o: atuendo, x0, z0, heading, speed, clip } ──
+let cast = [];
+function build() {
+  cast = []; benches.clear();
+  const add = (o, x, z, heading, clip, speed) => cast.push({ o, x0: x, z0: z, heading, clip, speed });
+  if (S.view === 'fila') {
+    // dos filas al tresbolillo: delante 5 paseantes (2,6 m), detrás 5 corredores (4 m)
+    const h = S.dir === 'frente' ? 0 : S.dir === 'espalda' ? Math.PI : Math.PI / 2;
+    // cada uno a la velocidad natural de su clip (±8 %): así es como hay que moverlos para que no patinen ni parezcan a cámara rápida
+    for (let i = 0; i < 5; i++) { const o = makeOutfit(11 + i, i % 2 ? 'f' : 'm', 'walker'), clip = i % 3 === 1 ? 'brisk' : 'walk'; add(o, (i - 2) * 0.95, 0.0, h, clip, crowd.speedOf(o.body, clip, o.scale) * (0.94 + 0.04 * i)); }
+    for (let i = 0; i < 5; i++) { const o = makeOutfit(31 + i, i % 2 ? 'm' : 'f', 'runner'), clip = i === 4 ? 'run' : 'jog'; add(o, (i - 2) * 0.95 + 0.47, -1.4, h, clip, crowd.speedOf(o.body, clip, o.scale) * (0.94 + 0.03 * i)); }
+  } else if (S.view === 'cerca') {
+    const h = S.dir === 'frente' ? 0 : S.dir === 'espalda' ? Math.PI : Math.PI / 2;
+    add(makeOutfit(3, 'f', 'runner'), -0.55, 0, h, 'jog', 2.7); add(makeOutfit(5, 'm', 'walker'), 0.55, 0, h, 'walk', 1.3);
+    add(makeOutfit(8, 'm', 'runner'), 1.6, -0.4, h, 'jog', 2.9); add(makeOutfit(9, 'f', 'walker'), -1.6, -0.4, h, 'walk', 1.2);
+  } else if (S.view === 'fases') {
+    // diagnóstico: la misma persona en 8 fases del ciclo, para mirar la postura y los apoyos
+    const h = S.dir === 'frente' ? 0 : S.dir === 'espalda' ? Math.PI : S.dir === 'cuartos' ? Math.PI / 4 : Math.PI / 2, n = S.n || 8;
+    const clip = S.clip || 'walk', o = makeOutfit(S.seed || 5, S.sex || 'm', clip === 'walk' || clip === 'idle' || clip === 'talk' || clip === 'sit' ? 'walker' : 'runner');
+    if (!S.vary) Object.assign(o, { swing: 1, lean: 0, bounce: 1, asym: 0 });      // el clip tal cual (vary=1: con la manera de moverse de esa persona)
+    const cl = people.bodies[o.body].clips[clip] || {}, tubeMat = benchMat;
+    if (cl.rail || cl.seat) o.scale = 1;                         // contra un tubo o un banco de medida fija, a escala 1
+    for (let i = 0; i < n; i++) {
+      const hh = S.dir === 'mix' ? [Math.PI / 2, Math.PI / 4, 0, Math.PI * 0.8][i % 4] : h, x = (i - (n - 1) / 2) * (S.gap || 0.9);
+      add(o, x, 0, hh, clip, 0); cast[cast.length - 1].phase = i / n;
+      if (cl.seat) bench(x, 0, cl.seat, hh);
+      if (cl.rail) { const g = new THREE.Group(), t = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.0, 10).rotateZ(Math.PI / 2), tubeMat); t.position.set(0, cl.railH || 1.1, cl.rail); g.add(t); g.position.set(x, 0, 0); g.rotation.y = hh; benches.add(g); }
+    }
+  } else {
+    // paseo: 40 personas en un pasillo de 9 m de ancho; unas vienen, otras van; corredores, parejas hablando y gente sentada
+    const r = rng(2026);
+    for (let i = 0; i < 40; i++) {
+      const sex = r() < 0.5 ? 'm' : 'f', k = r();
+      const z = 2 - Math.pow(r(), 1.5) * 62, x = (r() - 0.5) * 8.4;
+      if (k < 0.42) { const away = r() < 0.5; const o = makeOutfit(100 + i, sex, 'walker'), clip = r() < 0.4 ? 'brisk' : 'walk'; add(o, x, z, away ? Math.PI : 0, clip, crowd.speedOf(sex, clip, o.scale) * (0.92 + r() * 0.16)); }
+      else if (k < 0.78) { const away = r() < 0.45; const fast = r() < 0.2; const o = makeOutfit(100 + i, sex, 'runner'), clip = fast ? 'run' : 'jog'; add(o, x, z, away ? Math.PI : 0, clip, crowd.speedOf(sex, clip, o.scale) * (0.92 + r() * 0.16)); }
+      else if (k < 0.92) { const side = r() < 0.5 ? -1 : 1; add(makeOutfit(100 + i, sex, 'walker'), side * (3.6 + r()), z, side * -Math.PI / 2 + (r() - 0.5), r() < 0.5 ? 'talk' : 'idle', 0); }
+      else { const side = r() < 0.5 ? -1 : 1; const seat = people.bodies[sex].clips.sit.seat * (makeOutfit(100 + i, sex, 'walker').scale); bench(side * 4.9, z, seat, -side * Math.PI / 2); add(makeOutfit(100 + i, sex, 'walker'), side * 4.9, z, -side * Math.PI / 2, 'sit', 0); }
+    }
+  }
+}
+function place(t) {
+  const moving = S.view === 'paseo' || S.move;
+  let thr = 9;                                                       // l0n = N: solo los N más cercanos van en detalle (L0)
+  if (S.l0n != null) { const ds = cast.map((c) => Math.hypot(c.x0 - camera.position.x, ((c.z0 + Math.cos(c.heading) * c.speed * t + 60) % 66 + 66) % 66 - 60 - camera.position.z)).sort((a, b) => a - b); thr = ds[Math.min(ds.length - 1, S.l0n)] - 1e-4; }
+  for (let i = 0; i < crowd.count; i++) {
+    const c = cast[i]; if (!c) { crowd.hide(i); continue; }
+    const st = crowd.strideOf(c.o.body, c.clip, c.o.scale), cl = crowd.clipOf(c.o.body, c.clip);
+    let d = c.speed * t, x = c.x0, z = c.z0;
+    if (moving && st > 0) {
+      if (S.view === 'paseo') { z = c.z0 + Math.cos(c.heading) * d; z = ((z + 60) % 66 + 66) % 66 - 60; }      // el pasillo da la vuelta
+      else { x = c.x0 + Math.sin(c.heading) * d; z = c.z0 + Math.cos(c.heading) * d; x = ((x + 6) % 12 + 12) % 12 - 6; z = ((z + 4) % 7 + 7) % 7 - 4; }
+    }
+    const phase = c.phase != null ? c.phase + (S.ph || 0) : st > 0 ? d / st + i * 0.37 : t / cl.dur + i * 0.21;
+    const dist = Math.hypot(x - camera.position.x, z - camera.position.z);
+    crowd.setInstance(i, { ...c.o, x, y: 0, z, heading: c.heading, clip: c.clip, phase, lod: S.lod != null ? S.lod : (dist > thr ? 1 : 0), ...(S.ex ? S.ex[i % S.ex.length] : null) });   // ex: campos extra por persona (clip2, mix, phase2, look, nod…)
+  }
+  crowd.update(0);
+}
+function lights() {
+  const d = S.sun === 'contra' ? [0.28, 0.20, -1] : S.sun === 'frente' ? [-0.35, 0.24, 1] : [1, 0.24, 0.15];
+  sun.dir.set(...d).normalize(); sun.col.setRGB(4.4, 2.9, 1.65); sun.up.setRGB(0.34, 0.42, 0.60); sun.down.setRGB(0.40, 0.31, 0.22);
+}
+function frame() {
+  if (S.cam) { camera.position.set(...S.cam); camera.lookAt(...(S.look || [0, 1, 0])); camera.fov = S.fov || 46; }
+  else if (S.view === 'fila') { camera.position.set(0, 1.62, 2.7); camera.lookAt(0, 0.92, -0.6); camera.fov = S.fov || 62; }
+  else if (S.view === 'fases') { camera.position.set(0, 0.95, 9.5); camera.lookAt(0, 0.95, 0); camera.fov = S.fov || 17; }
+  else if (S.view === 'cerca') { camera.position.set(0, 1.55, 1.9); camera.lookAt(0, 1.2, 0); camera.fov = S.fov || 50; }
+  else { camera.position.set(0.4, 1.6, 6); camera.lookAt(0, 1.25, -20); camera.fov = S.fov || 58; }
+  camera.updateProjectionMatrix();
+}
+
+// ── dibujo: a un búfer HDR y de ahí a pantalla con curva de tono (en la app esto lo hace el posprocesado) ──
+const post = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, uniforms: { tMap: { value: null }, uExp: { value: 1 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `uniform sampler2D tMap; uniform float uExp; varying vec2 vUv;
+    void main(){ vec3 x = texture2D(tMap, vUv).rgb * uExp * 0.62; x = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+      gl_FragColor = vec4(pow(x, vec3(1.0 / 2.2)), 1.0); }` }));
+const postScene = new THREE.Scene(); postScene.add(post); const postCam = new THREE.Camera();
+function size() {
+  const w = window.innerWidth, h = window.innerHeight, pr = renderer.getPixelRatio();
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  if (rt) rt.dispose();
+  rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: true, depthBuffer: true });
+}
+let clock = 0, last = performance.now(), frames = 0;
+function render() {
+  frame(); place(S.t != null ? S.t : clock);
+  for (const m of shadow.meshes) m.visible = m.visible && S.shadows;
+  renderer.setRenderTarget(rt); renderer.clear(true, true, true); renderer.render(scene, camera);
+  renderer.setRenderTarget(null); post.material.uniforms.tMap.value = rt.texture; post.material.uniforms.uExp.value = S.exposure; renderer.render(postScene, postCam);
+  frames++;
+}
+function loop(now) { const dt = Math.min(0.1, (now - last) / 1000); last = now; clock += dt; render(); requestAnimationFrame(loop); }
+window.addEventListener('resize', () => { size(); });
+
+// ── botones ──
+const bar = document.getElementById('bar');
+const opts = [['view', ['fila', 'paseo', 'cerca']], ['dir', ['frente', 'espalda', 'lado']], ['sun', ['contra', 'frente', 'lado']]];
+function drawBar() {
+  bar.innerHTML = '';
+  for (const [k, vals] of opts) for (const v of vals) { const b = document.createElement('button'); b.textContent = v; b.className = S[k] === v ? 'on' : ''; b.onclick = () => { S[k] = v; S.cam = null; apply(); }; bar.appendChild(b); }
+  const mv = document.createElement('button'); mv.textContent = 'avanzan'; mv.className = S.move ? 'on' : ''; mv.onclick = () => { S.move = !S.move; apply(); }; bar.appendChild(mv);
+}
+function apply() { build(); lights(); drawBar(); }
+size(); apply();
+const tri = (b, l) => people.bodies[b].lods[l].triangles;
+document.getElementById('info').textContent = `m: L0 ${tri('m', 0)} · L1 ${tri('m', 1)} triángulos   f: L0 ${tri('f', 0)} · L1 ${tri('f', 1)}   (cuentan todos los peinados; cada instancia dibuja uno)`;
+
+/** Para capturas y medidas desde fuera. */
+window.P = {
+  ready: true, S, crowd, people, renderer, camera,
+  async set(o = {}) { const re = ['view', 'dir', 'move'].some((k) => k in o && o[k] !== S[k]); Object.assign(S, o); if (re || o.rebuild) build(); lights(); drawBar(); render(); await new Promise((r) => requestAnimationFrame(r)); render(); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles }; },
+  /** ms por fotograma de la gente sola (con gl.finish): dibuja n veces con y sin ella. */
+  async bench(n = 200) {
+    const gl = renderer.getContext(), px1 = new Uint16Array(4), dbg = gl.getExtension('WEBGL_debug_renderer_info'); const run = (on) => { for (const m of [...crowd.meshes, ...shadow.meshes]) m.userData.keep = m.visible; const t0 = performance.now();
+      for (let i = 0; i < n; i++) { frame(); place((S.t ?? 0) + i / 60); if (!on) for (const m of [...crowd.meshes, ...shadow.meshes]) m.visible = false; if (!S.shadows) for (const m of shadow.meshes) m.visible = false; renderer.setRenderTarget(rt); renderer.clear(true, true, true); renderer.render(scene, camera); renderer.readRenderTargetPixels(rt, 0, 0, 1, 1, px1); }   // leer un píxel obliga a terminar el dibujo (gl.finish en Chrome no espera)
+      return (performance.now() - t0) / n; };
+    run(true); const a = run(true), b = run(false), a2 = run(true), b2 = run(false);
+    place(S.t ?? 0); renderer.setRenderTarget(rt); renderer.render(scene, camera); const info = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
+    return { conGente: +Math.min(a, a2).toFixed(3), sinGente: +Math.min(b, b2).toFixed(3), gente: +(Math.min(a, a2) - Math.min(b, b2)).toFixed(3), ...info, px: [rt.width, rt.height], gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '?' };
+  },
+};
+if (S.t != null) render(); else requestAnimationFrame(loop);
+</script>
+</body>
+</html>
