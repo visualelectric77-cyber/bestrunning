@@ -412,7 +412,21 @@ function wetNoise(ctx, n = 128) {
   return tex;
 }
 
+/* Costa nuevo (beta): localStorage 'ritmup.costa2' = 'on' (Perfil › Pantalla de entreno › Laboratorio; misma clave que
+   ../../../screens/settings.js). Con el interruptor, este mundo es el paseo a la hora dorada de ./paseo.js (palmeras,
+   gente, bicis y coches); si no carga, sigue el Costa de siempre. */
+const paseoOn = () => { try { return globalThis.localStorage?.getItem('ritmup.costa2') === 'on'; } catch { return false; } };
+
 export async function createTheme(ctx) {
+  if (paseoOn()) {
+    try {
+      const mod = await import('./paseo.js');
+      return await mod.createTheme(ctx);
+    } catch (err) {
+      try { console.warn('[costa] el paseo nuevo no ha cargado: sigue el Costa de siempre', err); } catch { /* sin consola */ }
+      try { while (ctx.root.children.length) ctx.root.remove(ctx.root.children[0]); } catch { /* raíz ya vacía */ }
+    }
+  }
   const { THREE, root, camera, scene, renderer } = ctx;
   camera.near = 0.08;
   camera.far = 2400;

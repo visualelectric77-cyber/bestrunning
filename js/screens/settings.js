@@ -859,6 +859,11 @@ const labBcOn = () => safe(() => localStorage.getItem(LAB_BC_KEY) === 'on', fals
    las clases AMRAP van en el box (js/player/scene3d/themes/box.js) con su marcador (js/player/hud-box.js). */
 const LAB_BOX_KEY = 'ritmup.box';
 const labBoxOn = () => safe(() => localStorage.getItem(LAB_BOX_KEY) === 'on', false);
+/* Costa nuevo (beta): localStorage 'ritmup.costa2' = 'on' (contrato con ../screens/player.js y
+   ../player/scene3d/themes/costa.js). Basta con este interruptor: la clase va en la Costa, que pasa a ser el paseo a la
+   hora dorada (js/player/scene3d/themes/paseo.js), con el marcador compacto. */
+const LAB_COSTA_KEY = 'ritmup.costa2';
+const labCostaOn = () => safe(() => localStorage.getItem(LAB_COSTA_KEY) === 'on', false);
 /* Ruta real (beta, app nativa con la capacidad 'realroute'): correr por calles reales con Look Around de Apple Maps.
    La pantalla es nativa (native/BestRunning/RealRoute/); la página solo la abre con el mensaje 'realroute.open'. En
    Safari o en una app sin esa capacidad, la fila no sale. */
@@ -875,7 +880,9 @@ function rrHtml() {
     ${on ? `<div class="list__row st-row"><button type="button" class="btn btn--secondary btn--block" data-st="realroute">${icon('route', 18)}<span>Abrir Ruta real</span></button></div>` : ''}`;
 }
 function labHtml() {
-  return group('Laboratorio', `${rrHtml()}${toggleRow('st-lab-box', 'Box de CrossFit (beta)',
+  return group('Laboratorio', `${rrHtml()}${toggleRow('st-lab-costa', 'Costa nuevo (beta)',
+    'Actívalo y empieza una clase: corres por un paseo marítimo a la hora dorada, con el sol saliendo por el mar, palmeras, gente paseando y corriendo, bicis y coches. La primera vez tarda unos segundos en cargar', labCostaOn())}
+    ${toggleRow('st-lab-box', 'Box de CrossFit (beta)',
     'Actívalo y empieza una clase AMRAP (en Clases › AMRAP): corres por una nave de CrossFit al amanecer, con un pórtico que cruzas al acabar cada ronda, y un marcador grande arriba con tu velocidad, la ronda, los metros que quedan y el tope', labBoxOn())}
     ${toggleRow('st-lab-bc', 'Modo retransmisión (beta)',
     'Actívalo y empieza una clase: corres en el Estadio de noche bajo la lluvia y tus datos salen arriba como en una retransmisión de televisión, con el perfil de la clase abajo. Toca la pantalla para ver los controles', labBcOn())}
@@ -1587,7 +1594,7 @@ function aboutHtml(s) {
         <p><b>Ciencia detrás:</b> FC máxima de Tanaka, zonas de Karvonen, VO₂máx de Léger, calorías ACSM y test VAM escalonado.</p>
         <p><b>Voz del coach:</b> Lucía López, <b>voz generada con IA</b> (ElevenLabs v3 en Magnific, con licencia comercial), con la síntesis de voz de Apple como respaldo.</p>
         <p><b>Música:</b> electrónica de artistas de Pixabay (Pixabay Content License; lista completa en Perfil → Música), mezclada en directo por el motor DJ de la app.</p>
-        <p><b>Escenarios 3D:</b> three.js (licencia MIT).</p>
+        <p><b>Escenarios 3D:</b> three.js (licencia MIT). Coches del Costa nuevo: «Generic passenger car pack», de Comrade1280 (Sketchfab), licencia CC BY 4.0, adaptados (mallas aligeradas y repintadas). Personas: cuerpos de MakeHuman y animaciones de Quaternius (CC0).</p>
         <p><b>Código:</b> hecha con Claude Code (Opus 5.5).</p>
       </div>
     </div>
@@ -2897,6 +2904,9 @@ const PAGES = {
       } else if (id === 'st-lab-head') {
         haptic('selection');
         safe(() => localStorage.setItem(LAB_HEAD_KEY, v ? 'on' : 'off'));
+      } else if (id === 'st-lab-costa') {
+        haptic('selection');
+        safe(() => { if (v) localStorage.setItem(LAB_COSTA_KEY, 'on'); else localStorage.removeItem(LAB_COSTA_KEY); });
       } else if (id === 'st-lab-box') {
         haptic('selection');
         safe(() => { if (v) localStorage.setItem(LAB_BOX_KEY, 'on'); else localStorage.removeItem(LAB_BOX_KEY); });

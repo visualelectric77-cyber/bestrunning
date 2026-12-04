@@ -70,3 +70,29 @@ Texturas y cielo: los de Neón, Costa y Bosque (CC0, ver arriba). El público y 
 - Animaciones (reposo, hablar, andar, trote, sprint): «Universal Animation Library», **Quaternius**, CC0 — https://quaternius.com/packs/universalanimationlibrary.html
 - La conversión a androide (carcasa, juntas, máscara, pecho con marcador de pulso, pelo, zapatillas), la sala y la cinta son propias
   (`tools/lucia-lab/`). `voz.json` es la envolvente de volumen de los clips del pack de voz `audio/packs/lucia/` (no contiene audio).
+
+## Costa nuevo · paseo a la hora dorada (`assets/world/paseo/`, beta en Perfil › Laboratorio)
+
+El código sale de `tools/costa-lab/` con `tools/costa-lab/herramientas/a-la-app.sh` (no editar la copia de la app). Si
+cambia un binario ya publicado, subir `REV` en ese guion: las carpetas llevan la revisión en el nombre (`people-1`, `cars-1`).
+
+- **Coches** (`cars-1/cars.bin`, `atlas.webp`, `atlas_m.webp`): «Generic passenger car pack», de **Comrade1280**, licencia
+  **CC BY 4.0** (https://creativecommons.org/licenses/by/4.0/) —
+  https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5. Cambios: ocho de los diez
+  coches, mallas soldadas y aligeradas, un solo atlas, pintura pasada a gris para teñirla por coche
+  (`tools/costa-lab/cars/bake.py`). Son coches sin marca. **La licencia obliga a nombrar al autor**: está en Perfil › Acerca de › Créditos.
+- **Personas** (`people-1/people.bin`, `skin_m.jpg`, `skin_f.jpg`, `eye.jpg`), todo **CC0**:
+  - Cuerpo base, ojos, cejas (`eyebrow001`, `eyebrow010`) y pestañas (`eyelashes01`): **MakeHuman** (MakeHuman Community;
+    titulares al liberarlo a CC0 en 2020: Joel Palmius, Jonas Hauquier y Data Collection AB), paquetes «makehuman system
+    assets», «eyebrows01» y «eyelashes01» — https://static.makehumancommunity.org/assets/assetpacks.html
+  - Piel (`toigo_light_skin_male_bronze`, `toigo_light_skin_female_bronze`): autor **toigo**, paquetes «skins01» y «skins02»
+    (CC0) de la misma página. Cejas y pestañas van pintadas sobre esa piel; pezones repintados.
+  - Generado con el complemento MPFB 2.0.18 para Blender (https://extensions.blender.org/add-ons/mpfb/; GPL: solo
+    herramienta, no se distribuye nada suyo).
+  - Esqueleto, animaciones (andar, trote, correr, sentarse, bici…), pelo y barba: «Universal Base Characters» y «Universal
+    Animation Library», **Quaternius**, CC0 — https://quaternius.com/packs/universalbasecharacters.html y
+    https://quaternius.com/packs/universalanimationlibrary.html
+  - Cocido con `tools/costa-lab/people/bake_mh.py` (que usa `bake.py`).
+- Losas, arena, asfalto y agua: las texturas de Costa y Neón de arriba (CC0 y MIT).
+- Lo demás (palmeras, edificios, mobiliario, bicis, señal, cielo y luz) se genera por código en la app.
+

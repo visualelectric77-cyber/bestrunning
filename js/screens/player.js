@@ -942,7 +942,9 @@ export function mount(el, { params = {}, query = {} } = {}) {
     const auto0 = resolveTheme(AUTO_THEME, workout);
     // (modo retransmisión: en «Auto» la clase irá en el Estadio de noche; la miniatura lo dice)
     // (mundo box: la clase con AMRAP irá en el box)
-    const auto = boxWanted() ? { ...auto0, id: 'box' } : bcast && auto0.id === 'vision' ? { ...auto0, id: 'estadio' } : auto0;
+    // (Costa nuevo: en «Auto» la clase irá en la Costa)
+    const auto = boxWanted() ? { ...auto0, id: 'box' } : bcast && auto0.id === 'vision' ? { ...auto0, id: 'estadio' }
+      : costaLabOn() && auto0.id === 'vision' && !headWindowWanted() ? { ...auto0, id: 'costa' } : auto0;
     const name = (id) => SCENE_NAMES[id] || SPECIAL_SCENES[id] || id;
     const thumb = (id) => `<img src="./assets/scenes/${encodeURIComponent(id)}.jpg" width="240" height="428" alt="" decoding="async">`;
     const opt = (id, label, inner, on) => `<button type="button" class="pl-scn__opt${id === AUTO_THEME ? ' pl-scn__opt--auto' : ''}" role="radio" aria-checked="${on}" data-act="scene" data-scene="${id}">
@@ -2026,7 +2028,16 @@ export function mount(el, { params = {}, query = {} } = {}) {
       && resolveTheme(AUTO_THEME, workout).id === 'vision') return { id: 'estadio', auto: true, reason: 'Retransmisión' };
     if (r.id !== 'vision' && headWindowWanted() && (sessionTheme == null || sessionTheme === AUTO_THEME)
       && resolveTheme(AUTO_THEME, workout).id === 'vision') return { id: 'vision', auto: true, reason: 'Ventana 3D' };
+    // Costa nuevo (laboratorio): la clase va en la Costa (con el interruptor es el paseo a la hora dorada), salvo mundo
+    // propio de la clase (test, carrera, especiales) o elección a mano para esta clase
+    if (costaLabOn() && r.id !== 'costa' && (sessionTheme == null || sessionTheme === AUTO_THEME)
+      && resolveTheme(AUTO_THEME, workout).id === 'vision') return { id: 'costa', auto: true, reason: 'Costa nuevo' };
     return r;
+  }
+
+  /** Costa nuevo (Perfil › Pantalla de entreno › Laboratorio): misma clave que settings.js y themes/costa.js. */
+  function costaLabOn() {
+    try { return localStorage.getItem('ritmup.costa2') === 'on'; } catch { return false; }
   }
 
   /** Modo retransmisión (Perfil › Pantalla de entreno › Laboratorio): misma clave que themes/estadio/noche.js. */
@@ -2043,9 +2054,13 @@ export function mount(el, { params = {}, query = {} } = {}) {
     return boxLab && (sessionTheme == null || sessionTheme === AUTO_THEME) && !!workout?.segments?.some((g) => g && g.amrap);
   }
   /** Mundo Lucía: la coach (una robot) corre de frente en el centro de la pantalla, así que la clase lleva un marcador
-   *  compacto que deja libre el centro. Con YouTube o sin 3D no hay mundo: el marcador de siempre. */
+   *  compacto que deja libre el centro. Con YouTube o sin 3D no hay mundo: el marcador de siempre.
+   *  El Costa nuevo (laboratorio) lleva el mismo marcador: el paseo se ve entero, con la gente y los coches. */
   function luciaHudOn() {
-    try { return themePick().id === 'lucia' && !ytLive && visuals.quality !== 'off'; } catch { return false; }
+    try {
+      const id = themePick().id;
+      return (id === 'lucia' || (id === 'costa' && costaLabOn())) && !ytLive && visuals.quality !== 'off';
+    } catch { return false; }
   }
   /** Marcador de Lucía: lo mismo que ve el HUD de siempre (se leen sus textos), y tu pulso para la robot (su avatar). */
   function luciaSync(s) {
