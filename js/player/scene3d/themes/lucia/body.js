@@ -620,7 +620,9 @@ export async function createBody(ctx, { base, ENV, U }) {
       // con un gesto en marcha el brazo va a una pose de reposo (codo a noventa junto al cuerpo) y el gesto gira desde ahí
       // (en cuesta el brazo cuelga según la gravedad, no según la banda, y empuja más)
       const th = mix(th0 - (o.slope || 0) + amp * (1 + 0.03 * (o.slope || 0)) * s1, -38, g), fl = mix(f0 + fA * s2 * sw + f2 * Math.cos(2 * tau * ph), 89, g);
-      let ab = mix(abd, 30, g), yw = mix(yaw0 + yawA * s1 * sw, 0, g), thA = th, flA = fl;
+      // (v30) al ir atrás la mano pasa POR FUERA de la cadera: el codo se abre y el antebrazo deja de meterse hacia dentro
+      const bk = Math.max(0, -s1) * sw * run * (globalThis.__LUCIA_ARMW ?? 1);
+      let ab = mix(abd + (5 + 7 * bk) * run * (globalThis.__LUCIA_ARMW ?? 1), 30, g), yw = mix(yaw0 + yawA * s1 * sw - 6 * bk, 0, g), thA = th, flA = fl;
       if (L > 0.001) { thA = mix(th, 6, L); flA = mix(fl, o.liftFlex ?? 12, L); ab = mix(ab, o.liftAng ?? 150, L); yw = mix(yw, 0, L); }
       // soltar los brazos: cuelgan casi rectos y se sacuden (lo que hace una corredora al empezar a recuperar)
       if (D > 0.001) { thA = mix(thA, 3 + 5 * Math.sin(tt * 13 + a.side), D); flA = mix(flA, 14 + 9 * Math.sin(tt * 15 + 1.3 * a.side), D); ab = mix(ab, 11, D); }

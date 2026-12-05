@@ -455,11 +455,13 @@ export async function createTheme(ctx) {
     } else {
       // horizontal: Lucía a la izquierda, como una monitora en su vídeo; a la derecha queda sitio para el perfil
       const up = 0.045 * clamp(globalThis.__LUCIA_FINO ?? 1, 0, 1);
-      T.position.set(0, 1.42 + up, 3.3); T.lookAt.set(0, 1.42 + up, 0); T.fov = 23.5; T.shift.set(-0.42, 0);
+      // (v30: más lejos y más baja, para que la consola con el logo entre en el cuadro)
+      T.position.set(0, 1.30 + up, 4.35); T.lookAt.set(0, 1.30 + up, 0); T.fov = 23.5; T.shift.set(-0.42, 0);
     }
   };
   const camB = { p: new THREE.Vector3(), l: new THREE.Vector3() };
   let push = 0;
+  const dyn = { k: 0 };
   let headFn = null, lean = 0;     // tu cabeza (evento 'head' { pose }): acercarte a la pantalla acerca la cámara a Lucía
   const frame0 = frameCamera;
   frameCamera = () => { frame0(); camB.p.copy(rig.target.position); camB.l.copy(rig.target.lookAt); camB.fov = rig.target.fov; camB.sx = rig.target.shift.x; camB.sy = rig.target.shift.y; };
@@ -753,7 +755,8 @@ export async function createTheme(ctx) {
         // tu cabeza (si la app la sigue): te acercas a la pantalla ⇒ la cámara se acerca a Lucía (hasta ~20 % más grande con
         // 12 cm); te echas atrás ⇒ se retira un poco. La pose ya viene filtrada (sin el rebote de la zancada) y con su peso.
         let hz = 0;
-        if (headFn && k && !shot.name) { try { const hp = headFn(); if (hp && hp.w > 0) hz = clamp(-hp.z / 0.12, -1, 1) * hp.w; } catch { hz = 0; } }
+        let hwt = 0;
+        if (headFn && k) { try { const hp = headFn(); if (hp && hp.w > 0) { hwt = hp.w; if (!shot.name) hz = clamp(-hp.z / 0.12, -1, 1) * hp.w; } } catch { hz = 0; } }
         if (globalThis.__LUCIA_LEAN != null) hz = Number(globalThis.__LUCIA_LEAN) || 0;      // laboratorio
         lean = damp(lean, hz, 5, dt);
         const zin = Math.max(0, lean), zout = Math.max(0, -lean);
@@ -763,6 +766,18 @@ export async function createTheme(ctx) {
         rig.target.position.set(camB.p.x + sw * 0.09 * k, camB.p.y + Math.sin(f.time * 0.17 + 1.0) * 0.025 * k + 0.07 * zin + pd,
           camB.p.z - 0.42 * push * k - 0.65 * zin + 0.45 * zout);
         rig.target.lookAt.set(camB.l.x + sw * 0.012 * k, camB.l.y + 0.02 * push * k + 0.07 * zin + pd, camB.l.z);
+        // (v30) CÁMARA VIVA de frente: si no sigue tu cabeza, el operador no se queda quieto. Gira despacio alrededor de ella
+        // (panorámica en arco), se acerca y se aleja (travelín) y sube y baja un poco. Ciclos largos y que no coinciden,
+        // para que no se note el bucle. Con «seguir la cabeza» manda tu cabeza y esto se apaga; en pausa también.
+        dyn.k = damp(dyn.k, k * (1 - clamp01(hwt)) * (1 - rest.pk) * clamp01(globalThis.__LUCIA_DYN ?? 1), 0.8, dt);
+        if (dyn.k > 0.001) {
+          const t = f.time, P = rig.target.position, Lk = rig.target.lookAt, wide = camB.sx ? 0.6 : 1;
+          const a = (0.105 * Math.sin(t * 0.112) + 0.045 * Math.sin(t * 0.287 + 1.3)) * dyn.k * wide;
+          const zf = 0.5 + 0.5 * Math.sin(t * 0.078 - 1.2), sc = 1 - 0.11 * zf * dyn.k * wide;
+          const dx = P.x - Lk.x, dz = P.z - Lk.z, ca = Math.cos(a), sa = Math.sin(a);
+          P.x = Lk.x + (dx * ca + dz * sa) * sc; P.z = Lk.z + (dz * ca - dx * sa) * sc;
+          P.y += (0.045 * Math.sin(t * 0.131 + 0.5) - 0.02 * zf) * dyn.k; Lk.y -= 0.03 * zf * dyn.k * wide;
+        }
         // cambio de plano
         shot.rm = !!f.reducedMotion;
         const onBeat = f.beat > 0.7 && shot.prevBeat <= 0.7; shot.prevBeat = f.beat;
