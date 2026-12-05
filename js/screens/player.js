@@ -80,6 +80,7 @@ const zoneColor = (z) => ZONES[z]?.color || '#ff6a1a';
 const zoneName = (z) => ZONES[z]?.name || 'Correr';
 const VISUAL_DEFAULTS = { quality: 'auto', tvMode: false, strideBob: true, ghost: true, theme: AUTO_THEME };
 const FINISH_MS = 3200;       // plano final sobrio de la escena antes del resumen (un toque lo salta)
+const FINISH_LUCIA_MS = 7000; // con Lucía el final es de cine: contrapicado, giro y grúa (un toque lo salta igual)
 const FINISH_2D_MS = 2800;
 const CTL_MS = 4000;          // un toque muestra los controles 4 s mientras corres
 const BUG_MS = 3000;          // «bugs» de retransmisión (KM, MITAD, SERIE, RÉCORD): 3 s y salen
@@ -5299,7 +5300,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     releaseWakeLock();
     clearNowPlaying();
     // Plano final sobrio de la escena (~3 s) mientras el rótulo final resume la sesión
-    sceneEvent('finish', { durationMs: FINISH_MS });
+    sceneEvent('finish', { durationMs: sceneThemeId === 'lucia' ? FINISH_LUCIA_MS : FINISH_MS });
     stopHead();
     showDone(session);
   }
@@ -5348,7 +5349,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     // El listener llega tarde a propósito: el toque que terminó la sesión no lo salta
     later(() => root?.addEventListener('click', go, { once: true }), 300);
     ov.querySelector('[data-done-go]')?.addEventListener('click', go, { once: true });
-    later(go, scenic ? FINISH_MS : FINISH_2D_MS);
+    later(go, scenic ? (sceneThemeId === 'lucia' ? FINISH_LUCIA_MS : FINISH_MS) : FINISH_2D_MS);
   }
 
   /** «¡Nuevo récord en esta clase!» si superas la distancia de tu mejor marca (el fantasma). */

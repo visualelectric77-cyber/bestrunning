@@ -13,6 +13,30 @@ attribute vec3 aUvM;                 // u, v (visor), material (0 cuerpo, 1 pelo
 varying vec3 vN, vW, vRest;
 varying vec4 vF;
 varying vec3 vUvM;
+// v26 · SOMBRA PROPIA bajo la luz principal: el brazo sobre el costado, el casco sobre los hombros, una pierna sobre la otra.
+// El cuerpo se resume en NCAP cápsulas (las mismas de la sombra sobre la cinta, más los brazos); cada vértice mira hacia la
+// luz y ve cuánto le tapa cada una (no la suya ni la contigua de su misma extremidad). Se calcula por VÉRTICE —la malla es
+// densa— y se interpola: no cuesta nada por píxel.
+#define NCAP 10
+attribute float aCap;                // a qué cápsula pertenece el vértice
+uniform vec3 uCapA[NCAP]; uniform vec3 uCapB[NCAP]; uniform float uCapR[NCAP];
+uniform vec3 uKeyDir; uniform float uCine, uSelf;
+varying float vSh;
+float selfShadow(vec3 P) {
+  float lit = 1.0; int own = int(aCap + 0.5);
+  for (int i = 0; i < NCAP; i++) {
+    int df = i > own ? i - own : own - i;
+    if (df == 0 || (df == 2 && ((own < 4 && i < 4) || (own >= 6 && i >= 6))) || (own == 5 && i == 4)) continue;
+    vec3 a = uCapA[i] - P, b = uCapB[i] - P;
+    float ta = dot(a, uKeyDir), tb = dot(b, uKeyDir);
+    vec3 pa = a - uKeyDir * ta, ba = (b - uKeyDir * tb) - pa;
+    float h = clamp(-dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+    float d = length(pa + ba * h), t = mix(ta, tb, h);
+    float soft = 0.012 + 0.14 * max(t, 0.0), r = uCapR[i];
+    lit *= 1.0 - (1.0 - smoothstep(r - soft, r + soft, d)) * smoothstep(0.035, 0.13, t);
+  }
+  return lit;
+}
 void main() {
   vec3 transformed = position;
   vec3 objectNormal = normal;
@@ -23,6 +47,7 @@ void main() {
   vW = wp.xyz;
   vN = normalize(mat3(modelMatrix) * objectNormal);
   vF = aF; vUvM = aUvM; vRest = position;
+  vSh = uCine * uSelf > 0.001 ? mix(1.0, selfShadow(wp.xyz), uCine * uSelf) : 1.0;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
@@ -40,6 +65,9 @@ uniform vec2 uLook;                  // hacia dónde mira (−1..1): lo de la m�
 varying vec3 vN, vW, vRest;
 varying vec4 vF;
 varying vec3 vUvM;
+varying float vSh;                   // 1 = le da la luz principal · 0 = otra parte del cuerpo se la tapa
+uniform float uMat;                  // v26: acabado nuevo (trama de la fibra, transición cálida de la carcasa)
+uniform vec3 uSB;                    // laca: cuánto baja la difusa de la principal · caja de luz en el cuerpo · en el casco
 ENV_CHUNK
 float seg(vec2 p, vec2 a, vec2 b, float w) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return 1.0 - smoothstep(w, w * 1.6, length(pa - ba * h)); }
 float digit(vec2 p, float n) {
@@ -69,6 +97,20 @@ float gs(float u, float c, float s) { float d = (u - c) / s; return exp(-d * d);
 #define RSHELL 0.50
 #define RFIBER 0.60
 // un latido de electrocardiograma (u 0..1): P, QRS, T
+// carcasa de perla bajo la luz de cine: principal (difusa envolvente + brillo de caja de luz), relleno de la sala y contras
+vec3 pearlCine(vec3 N, vec3 V, vec3 R, vec3 alb, float nv, float fres, float ao, float gloss) {
+  float so = mix(0.30, 1.0, ao), sh = vSh;
+  float kw = keyWrap(N);
+  // la carcasa no es yeso: donde la luz se acaba (y en el borde de una sombra) la laca deja pasar un punto de luz cálida
+  vec3 warm = vec3(1.0) + uMat * vec3(0.07, 0.01, -0.05) * (4.0 * kw * (1.0 - kw) + 4.0 * sh * (1.0 - sh) * 0.6);
+  vec3 dif = alb * (uKeyCol * warm * kw * sh * mix(1.0, uSB.x, uMat) * (0.30 + 0.70 * ao) + envCol(N, 1.0) * uFill * (0.26 + 0.74 * ao) * (0.80 + 0.20 * sh));
+  vec3 spc = envCol(R, RSHELL) * (0.05 + 0.95 * fres) * so * 0.85 + envCol(R, 0.45) * 0.06 * so
+    + uKeyCol * (keySpec(N, V, 90.0) * 0.45 * (1.0 - uMat) + keySpec(N, V, 14.0) * 0.07) * so * sh
+    + uKeyCol * softbox(R, mix(0.42, 0.20, gloss)) * mix(uSB.y, uSB.z, gloss) * (0.60 + 0.40 * fres) * so * sh * uMat;      // la caja de luz en la laca
+  vec3 rim = (uZone * 1.5 + vec3(0.10)) * kick(N, nv) * uRim * so;
+  rim += mix(uZone, vec3(1.0), 0.55) * backRim(R, nv) * uStage * 2.6 * so;
+  return min(dif + spc + rim, vec3(mix(1.0, 0.95, uMat)));
+}
 float ecg(float u) { return 0.10 * gs(u, 0.18, 0.035) - 0.13 * gs(u, 0.365, 0.012) + 1.0 * gs(u, 0.40, 0.013) - 0.24 * gs(u, 0.436, 0.014) + 0.22 * gs(u, 0.63, 0.05); }
 void main() {
   vec3 N = normalize(vN);
@@ -90,9 +132,24 @@ void main() {
     float so = mix(0.30, 1.0, ao);
     vec3 sc = envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, RSHELL) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so;
     sc = min(sc, vec3(1.08));
+    if (uCine > 0.001) sc = mix(sc, pearlCine(N, V, R, alb, nv, fres, ao, 0.0), uCine);
     // junta: fibra oscura satinada, con un tejido muy fino
     vec3 f0 = vec3(0.045, 0.047, 0.052);
     vec3 jc = envCol(R, RFIBER) * (f0 + (1.0 - f0) * fres) * mix(0.25, 1.0, ao) + envCol(N, 1.0) * vec3(0.012) * ao;
+    jc += uCine * (uKeyCol * (keySpec(N, V, 34.0) * 0.10 + softbox(R, 0.5) * 0.07 * uMat + keyWrap(N) * 0.012) * vSh + uZone * kick(N, nv) * 0.7 + mix(uZone, vec3(1.0), 0.55) * backRim(R, nv) * uStage * 0.6) * mix(0.25, 1.0, ao);
+    // fibra de carbono: sarga de 2 mm que solo se ve de cerca (de lejos se funde); cada hilo devuelve la luz a su manera
+    if (uMat > 0.001) {
+      float fw = fwidth(vRest.z) + fwidth(vRest.x) + fwidth(vRest.y);
+      float near = (1.0 - smoothstep(0.0006, 0.0022, fw)) * uMat;
+      if (near > 0.003) {
+        float ua = (vRest.x + vRest.y * 0.6 + vRest.z) * 500.0, ub = (vRest.x + vRest.y * 0.6 - vRest.z) * 500.0;
+        float tw = step(0.5, fract((floor(ua) + floor(ub)) * 0.25 + 0.125));          // qué hilo queda encima
+        float th = mix(abs(fract(ua) - 0.5), abs(fract(ub) - 0.5), tw);              // dentro del hilo: lomo y borde
+        float gl = mix(0.72, 1.30, tw) * (1.0 - 0.9 * smoothstep(0.34, 0.5, th));
+        jc *= mix(1.0, gl, near * 0.75);
+        jc += near * (0.5 + 0.5 * tw) * (uKeyCol * keySpec(N, V, 12.0) * vSh * 0.035 + envCol(R, 0.7) * 0.012) * mix(0.25, 1.0, ao);
+      }
+    }
     // MODO SPRINT: en los tramos rápidos la fibra se enciende por dentro con el color del tramo — hilos de luz que suben
     // por cada junta y laten con tu pulso; más viva junto al canto de la carcasa
     if (uIgnite > 0.003) {
@@ -178,6 +235,7 @@ void main() {
     vec3 alb = mix(vec3(0.80, 0.79, 0.80), vec3(0.72, 0.76, 0.84), fres * 0.8);
     float so = mix(0.30, 1.0, ao);
     col = min(envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, RSHELL) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so, vec3(1.08));
+    if (uCine > 0.001) col = mix(col, pearlCine(N, V, R, alb, nv, fres, ao, 1.0), uCine);
     float aw = fwidth(Fh) + 1e-5;
     float bev = 1.0 - smoothstep(0.0, 0.0045, Fh);
     col *= 1.0 - 0.72 * bev * bev;
@@ -189,6 +247,7 @@ void main() {
   } else {                                        // máscara: vidrio negro; dentro, las ondas de la voz
     // (reflejo satinado, no de espejo: con el visor curvo, las hojas de luz y el suelo se dibujaban dentro como si hubiera algo detrás del vidrio)
     vec3 glass = envCol(R, 0.10) * (0.05 + 0.95 * fres) * 0.9 + envCol(R, 0.5) * 0.03;
+    glass += uCine * (uKeyCol * (pow(max(dot(R, uKeyDir), 0.0), 50.0) * 0.16 * (1.0 - uMat) + softbox(R, 0.14) * 0.22 * uMat) + uZone * kick(N, nv) * 0.5);      // la caja de luz, apenas, en el vidrio
     vec2 p = vec2(vUvM.x * 2.0 - 1.0, vUvM.y * 2.0 - 1.0) - uLook * vec2(0.16, 0.10);
     float cy = 0.22, scr = 0.0;
     float quiet = (1.0 - uTalk) * (1.0 - uDigitK);
@@ -228,6 +287,46 @@ void main() {
     col = glass + mix(uVozCol, uZone, 0.30) * scr * 2.6;
   }
   gl_FragColor = vec4(col, 1.0);
+  OUTPUT_CHUNK
+}`;
+
+// v27 · ESTELA de movimiento (Nacho, 5 dic: «de perfil… como una sombra gaussiana o splash, como desenfoque de movimiento»).
+// El mismo cuerpo dibujado una vez más, en luz: los vértices que miran hacia atrás se estiran hacia su espalda (cada franja
+// una longitud distinta, que va cambiando) y se desvanecen hacia la punta. Queda una mancha blanda que sale del contorno
+// de la espalda, las piernas y los brazos, como una foto con el obturador lento. Una sola pasada más, sin guardar poses.
+const SMEAR_VERT = /* glsl */ `
+#include <common>
+#include <skinning_pars_vertex>
+uniform vec3 uBackW; uniform float uLen, uTime;
+varying float vA;
+float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x), f.y); }
+void main() {
+  vec3 transformed = position;
+  vec3 objectNormal = normal;
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  #include <skinning_vertex>
+  vec4 wp = modelMatrix * vec4(transformed, 1.0);
+  vec3 N = normalize(mat3(modelMatrix) * objectNormal);
+  float facing = smoothstep(0.05, 0.75, dot(N, uBackW));
+  // franjas a lo alto del cuerpo (en reposo: x a lo ancho, z arriba), finas y gruesas, que respiran
+  float n = vn(vec2(position.z * 13.0 + uTime * 0.8, position.x * 4.0)) * 0.72 + vn(vec2(position.z * 31.0 - uTime * 1.3, position.x * 9.0 + 7.0)) * 0.28;
+  // cada vértice se va atrás una fracción distinta del largo: los que se quedan cerca brillan y los que llegan lejos son
+  // ya transparentes; la malla entre unos y otros dibuja el degradado (denso junto al cuerpo, nada en la punta)
+  float nn = 0.06 + 0.94 * smoothstep(0.12, 0.88, n);
+  wp.xyz += uBackW * (uLen * facing * nn);
+  float fade = 1.0 - nn; vA = facing * fade * fade * fade;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}`;
+const SMEAR_FRAG = /* glsl */ `
+precision highp float;
+uniform vec3 uZone; uniform float uK;
+varying float vA;
+void main() {
+  float a = min(vA * uK, 0.16); if (a < 0.003) discard;                 // capas finas: al sumarse no llegan a quemar
+  gl_FragColor = vec4(mix(uZone, vec3(1.0), 0.38) * a, 1.0);
   OUTPUT_CHUNK
 }`;
 
@@ -273,6 +372,60 @@ export async function createBody(ctx, { base, ENV, U }) {
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf.slice(io, io + head.index * 4)), 1));
   const anim = new Float32Array(buf.slice(io + head.index * 4, io + head.index * 4 + head.animFloats * 4));
 
+  // ── PRUEBA v25 · la coleta (Nacho, 5 dic: «me recuerda a un espermatozoide»: cabeza redonda + cola fina que acaba en punta y
+  // culebrea). Se rehace SOBRE los mismos vértices del archivo (17 anillos de 12 + punta + 2 anillos del coletero), para enseñar
+  // opciones sin pasar por Blender: __LUCIA_PONY = 0 (la coleta de siempre) · 'no' (ELEGIDA, por defecto) · 'corta' · 'trenza' · 'aleta' · 'mono'.
+  // La elegida habrá que hacerla de verdad en v2/build.py (make_hair) para que lleve su oclusión.
+  const PONY = globalThis.__LUCIA_PONY ?? 'no'; let ponySwing = 1;      // Nacho, 5 dic: «sin coleta me gusta más» → por defecto, sin ella
+  if (PONY) {
+    const ix = g.index.array, bn = head.bones.map((b) => b.name), i1 = bn.indexOf('pony_01'), i2 = bn.indexOf('pony_02'), ih = bn.indexOf('Head');
+    const vs = []; for (let i = 0; i < n; i++) { let hit = false; for (let k = 0; k < 4; k++) if (sw[i * 4 + k] > 0 && (si[i * 4 + k] === i1 || si[i * 4 + k] === i2)) hit = true; if (hit) vs.push(i); }
+    const NR = 12, NS = 16, v0 = vs[0];
+    if (vs.length === (NS + 1) * NR + 1 + 2 * NR && vs[vs.length - 1] === v0 + vs.length - 1) {
+      const P0 = [0, 0, 0]; for (let i = 0; i < NR; i++) for (let k = 0; k < 3; k++) P0[k] += pos[(v0 + i) * 3 + k] / NR;
+      const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+      // cada estilo: curva (atrás +Y, arriba +Z, desde P0), radio a lo ancho (X) y en fondo, peso del segundo hueso, balanceo
+      const ST = {
+        no:     { c: [[0, 0], [0, 0], [0, 0], [0, 0]], rx: () => 0, rd: () => 0, w2: () => 0, swing: 0, rigid: 1, sink: 0.03 },
+        corta:  { c: [[0, 0], [0.062, 0.030], [0.112, -0.060], [0.104, -0.185]], rx: (u) => (0.031 + 0.017 * sm(0.0, 0.55, u)) * Math.sqrt(Math.max(0, 1 - Math.pow(sm(0.80, 1.0, u), 2) * 0.80)), k: 0.80, w2: (u) => sm(0.35, 0.85, u), swing: 0.40 },
+        trenza: { c: [[0, 0], [0.060, 0.028], [0.108, -0.075], [0.098, -0.235]], rx: (u) => (0.040 - 0.008 * u) * (0.80 + 0.20 * Math.pow(Math.abs(Math.sin(Math.PI * (u * 4.0 + 0.5))), 0.55)) * Math.sqrt(Math.max(0, 1 - Math.pow(sm(0.88, 1.0, u), 2) * 0.75)), k: 0.84, w2: (u) => sm(0.35, 0.85, u), swing: 0.45 },
+        aleta:  { c: [[0, 0], [0.040, 0.012], [0.085, 0.004], [0.128, -0.022]], rx: (u) => 0.030 * Math.pow(1 - u, 0.7) + 0.004, rd: (u) => 0.062 * Math.pow(1 - u, 0.85) + 0.004, w2: () => 0, swing: 0, rigid: 1 },
+        mono:   { c: [[-0.020, -0.008], [0.004, 0.000], [0.030, 0.008], [0.054, 0.016]], rx: (u) => 0.056 * Math.sqrt(Math.max(0, 1 - Math.pow(2 * u - 1, 2))) + 0.002, k: 0.90, w2: () => 0, swing: 0, rigid: 1 },
+      }[PONY];
+      if (ST) {
+        ponySwing = ST.swing;
+        const bez = (u) => { const c = ST.c, a = (1 - u) ** 3, b = 3 * u * (1 - u) ** 2, d = 3 * u * u * (1 - u), e = u ** 3; return [P0[0], P0[1] + a * c[0][0] + b * c[1][0] + d * c[2][0] + e * c[3][0] - (ST.sink || 0), P0[2] + a * c[0][1] + b * c[1][1] + d * c[2][1] + e * c[3][1] - (ST.sink || 0)]; };
+        const ring = (u, rs) => {                       // centro, y los dos ejes de la sección (X y el perpendicular a la curva)
+          const c = bez(u), p = bez(Math.min(1, u + 0.02)), q = bez(Math.max(0, u - 0.02)); let ty = p[1] - q[1], tz = p[2] - q[2]; const l = Math.hypot(ty, tz) || 1; ty /= l; tz /= l;
+          const rx = ST.rx(u) * rs, rd = (ST.rd ? ST.rd(u) : ST.rx(u) * ST.k) * rs;
+          return { c, ay: -tz, az: ty, ty, tz, rx, rd };
+        };
+        const put = (i, R, an, along = 0) => { const cs = Math.cos(an), sn = Math.sin(an); pos[i * 3] = R.c[0] + sn * R.rx; pos[i * 3 + 1] = R.c[1] + R.ay * cs * R.rd + R.ty * along; pos[i * 3 + 2] = R.c[2] + R.az * cs * R.rd + R.tz * along; };
+        const skin = (i, w2) => { const o = i * 4; si[o + 2] = si[o + 3] = 0; sw[o + 2] = sw[o + 3] = 0; if (ST.rigid) { si[o] = ih; sw[o] = 255; si[o + 1] = ih; sw[o + 1] = 0; } else { si[o] = i1; si[o + 1] = i2; sw[o + 1] = Math.round(255 * w2); sw[o] = 255 - sw[o + 1]; } };
+        for (let k = 0; k <= NS; k++) { const u = k / NS, R = ring(u, 1); for (let i = 0; i < NR; i++) { const v = v0 + k * NR + i; put(v, R, 2 * Math.PI * i / NR); skin(v, ST.w2(u)); } }
+        const tip = v0 + (NS + 1) * NR, R1 = ring(1, 0); put(tip, R1, 0, PONY === 'no' ? 0 : 0.006); skin(tip, ST.w2(1));
+        for (let k = 0; k < 2; k++) for (let i = 0; i < NR; i++) {       // el coletero: un aro donde nace; en la aleta y el moño no hay
+          const v = tip + 1 + k * NR + i, band = PONY === 'corta' || PONY === 'trenza', R = ring(band ? 0.07 : 0, band ? 1.13 : 0); put(v, R, 2 * Math.PI * i / NR, band ? k * 0.02 - 0.01 : 0); skin(v, 0);
+        }
+        for (const v of vs) aF[v * 4 + 3] = 0.94;                       // la oclusión horneada era la de la coleta vieja
+        if (PONY === 'no') {                                              // sin coleta: sus triángulos no se dibujan
+          const v1 = vs[vs.length - 1], keep = []; for (let t = 0; t < ix.length; t += 3) if (ix[t] < v0 || ix[t] > v1) keep.push(ix[t], ix[t + 1], ix[t + 2]);
+          g.setIndex(new THREE.BufferAttribute(new Uint32Array(keep), 1));
+        }
+        // normales de la pieza: de sus triángulos, y hacia fuera
+        const acc = new Float32Array(vs.length * 3), e1 = [0, 0, 0], e2 = [0, 0, 0];
+        for (let t = 0; t < ix.length; t += 3) {
+          const a = ix[t], b = ix[t + 1], c = ix[t + 2]; if (a < v0 || a > vs[vs.length - 1]) continue;
+          for (let k = 0; k < 3; k++) { e1[k] = pos[b * 3 + k] - pos[a * 3 + k]; e2[k] = pos[c * 3 + k] - pos[a * 3 + k]; }
+          const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+          for (const v of [a, b, c]) { const o = (v - v0) * 3; acc[o] += nx; acc[o + 1] += ny; acc[o + 2] += nz; }
+        }
+        let sgn = 0; { const R = ring(0.5, 1), v = v0 + 8 * NR, o = (v - v0) * 3; sgn = (acc[o] * (pos[v * 3] - R.c[0]) + acc[o + 1] * (pos[v * 3 + 1] - R.c[1]) + acc[o + 2] * (pos[v * 3 + 2] - R.c[2])) < 0 ? -1 : 1; }
+        for (let j = 0; j < vs.length; j++) { const o = j * 3, l = Math.hypot(acc[o], acc[o + 1], acc[o + 2]); if (l > 1e-12) { const v = v0 + j; nor[v * 3] = sgn * acc[o] / l; nor[v * 3 + 1] = sgn * acc[o + 1] / l; nor[v * 3 + 2] = sgn * acc[o + 2] / l; } }
+      }
+    } else console.warn('lucia: la coleta no tiene la forma esperada', vs.length);
+  }
+
   // esqueleto
   const NB = head.bones.length;
   const bones = [], byName = {};
@@ -288,6 +441,16 @@ export async function createBody(ctx, { base, ENV, U }) {
   head.bones.forEach((b, i) => { (b.parent >= 0 ? bones[b.parent] : rig).add(bones[i]); });
   rig.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(bones);
+  // v26 · sombra propia: a qué cápsula pertenece cada vértice (por su hueso de más peso, subiendo por el esqueleto)
+  const NCAP = 10, CAPOF = { calf_l: 0, calf_r: 1, thigh_l: 2, thigh_r: 3, Head: 5, upperarm_l: 6, upperarm_r: 7, lowerarm_l: 8, lowerarm_r: 9 };
+  {
+    const capB = head.bones.map((b, i) => { let k = i; while (k >= 0 && CAPOF[head.bones[k].name] == null) k = head.bones[k].parent; return k >= 0 ? CAPOF[head.bones[k].name] : 4; });
+    const aCap = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let bk = 0; for (let k = 1; k < 4; k++) if (sw[i * 4 + k] > sw[i * 4 + bk]) bk = k; aCap[i] = capB[si[i * 4 + bk]]; }
+    g.setAttribute('aCap', new THREE.BufferAttribute(aCap, 1));
+  }
+  Object.assign(U, { uSelf: { value: 1 }, uMat: { value: 1 }, uSB: { value: new THREE.Vector3(0.80, 1.6, 1.9) }, uCapR: { value: new Float32Array(NCAP) },
+    uCapA: { value: Array.from({ length: NCAP }, () => new THREE.Vector3()) }, uCapB: { value: Array.from({ length: NCAP }, () => new THREE.Vector3(0, 1, 0)) } });
   const mesh = new THREE.SkinnedMesh(g, new THREE.ShaderMaterial({
     uniforms: Object.assign(U, { uKit: { value: new THREE.Vector3(head.kit?.zTop || 0, head.kit?.zHem || 0, head.kit ? 1 : 0) } }), vertexShader: VERT, side: THREE.DoubleSide,
     fragmentShader: FRAG.replace('ENV_CHUNK', ENV).replace('OUTPUT_CHUNK', ctx.shaders.OUTPUT),
@@ -297,6 +460,14 @@ export async function createBody(ctx, { base, ENV, U }) {
   //  no se distingue, la banda es casi negra. No compensa otra pasada del cuerpo; se quitó.)
   mesh.add(rig);
   mesh.bind(skeleton, new THREE.Matrix4());
+  // estela de movimiento: la misma malla y el mismo esqueleto, una pasada más en luz (solo cuando se ve: de lado y corriendo)
+  const SMU = { uBackW: { value: new THREE.Vector3(0, 0, -1) }, uLen: { value: 0 }, uK: { value: 0 }, uTime: U.uTime, uZone: U.uZone };
+  const ghost = new THREE.SkinnedMesh(g, new THREE.ShaderMaterial({
+    uniforms: SMU, vertexShader: SMEAR_VERT, fragmentShader: SMEAR_FRAG.replace('OUTPUT_CHUNK', ctx.shaders.OUTPUT),
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8,
+  }));
+  ghost.frustumCulled = false; ghost.renderOrder = 8; ghost.visible = false; mesh.add(ghost); ghost.bind(skeleton, new THREE.Matrix4());
+  function smear(k, len) { ghost.visible = k > 0.004 && len > 0.01; SMU.uK.value = k; SMU.uLen.value = len; }
 
   // animaciones: por clip, cuaterniones locales [fotograma][hueso] y la posición de la pelvis
   const clips = {};
@@ -309,9 +480,11 @@ export async function createBody(ctx, { base, ENV, U }) {
       for (let j = 0; j < 4; j++) mean[b * 4 + j] += q[o + j] * sg;
     }
     for (let b = 0; b < NB; b++) { const l = Math.hypot(mean[b * 4], mean[b * 4 + 1], mean[b * 4 + 2], mean[b * 4 + 3]) || 1; for (let j = 0; j < 4; j++) mean[b * 4 + j] /= l; }
-    clips[k] = { q, p, frames: c.frames, dur: c.dur, meanZ: mz, mean };
+    let zmin = 9; for (let f = 0; f < c.frames; f++) zmin = Math.min(zmin, p[f * 3 + 2]);
+    clips[k] = { q, p, frames: c.frames, dur: c.dur, meanZ: mz, minZ: zmin, mean };
   }
   const Q = new Float32Array(NB * 4), PV = new Float32Array(3), TQ = new Float32Array(NB * 4);
+  let PZmin = 0;                                     // la altura más baja de la pelvis en la mezcla de clips de este fotograma
   const iPel = byName.pelvis;
   /** Suma en Q/PV la pose del clip en la fase ph (0..1) con peso wgt (la primera llamada de cada fotograma pone a cero). */
   function add(clip, ph, wgt, first, bounce = 1, amp = 1, ampT = amp) {
@@ -338,7 +511,8 @@ export async function createBody(ctx, { base, ENV, U }) {
     }
     const p = c.p; const pz = c.meanZ + ((p[i0 * 3 + 2] + (p[i1 * 3 + 2] - p[i0 * 3 + 2]) * t) - c.meanZ) * bounce;
     const px = p[i0 * 3] + (p[i1 * 3] - p[i0 * 3]) * t, py = p[i0 * 3 + 1] + (p[i1 * 3 + 1] - p[i0 * 3 + 1]) * t;
-    if (first) { PV[0] = px * wgt; PV[1] = py * wgt; PV[2] = pz * wgt; } else { PV[0] += px * wgt; PV[1] += py * wgt; PV[2] += pz * wgt; }
+    const pm = (c.meanZ + (c.minZ - c.meanZ) * bounce) * wgt;
+    if (first) { PV[0] = px * wgt; PV[1] = py * wgt; PV[2] = pz * wgt; PZmin = pm; } else { PV[0] += px * wgt; PV[1] += py * wgt; PV[2] += pz * wgt; PZmin += pm; }
   }
   /** Mezcla hacia otro clip solo una lista de huesos (gestos al hablar con un brazo, sin dejar de correr). */
   function overlay(clip, ph, list, wgt) {
@@ -398,6 +572,8 @@ export async function createBody(ctx, { base, ENV, U }) {
         fkOf(c.q, f * NB * 4, byName.foot_l, null, pl); fkOf(c.q, f * NB * 4, byName.foot_r, null, pr);
         const g = pl.y - pr.y, a = (f / c.frames) * Math.PI * 2; cc += g * Math.cos(a); ss += g * Math.sin(a);
       }
+      c.peak = [0, 0];
+      for (let f = 0; f < c.frames; f++) { fkOf(c.q, f * NB * 4, byName.foot_l, null, pl); fkOf(c.q, f * NB * 4, byName.foot_r, null, pr); const dz = c.p[f * 3 + 2] - bones[iPel].position.z; c.peak[0] = Math.max(c.peak[0], pl.z + dz); c.peak[1] = Math.max(c.peak[1], pr.z + dz); }
       c.gap = (2 * Math.hypot(cc, ss)) / c.frames;
       c.psi = c.gap > 0.05 ? Math.atan2(ss, cc) / (Math.PI * 2) : 0;
     }
@@ -435,18 +611,21 @@ export async function createBody(ctx, { base, ENV, U }) {
     const open = o.k * Math.max(1 - run, (o.lift || 0) * (o.liftOpen ?? 1));
     if (open > 0.01) { const M = clips.idle.mean; for (const i of FINGERS) { tq.set(M[i * 4], M[i * 4 + 1], M[i * 4 + 2], M[i * 4 + 3]); bones[i].quaternion.slerp(tq, open); } }
     for (const a of ARMS) {
-      const L = o.lift || 0, D = o.drop || 0;
+      const L = o.lift || 0, D = o.drop || 0, C = o.cheer ? o.cheer.w : 0;
       const g = (a.side > 0 ? o.gl || 0 : o.gr || 0) * (1 - L), sw = (1 - 0.9 * Math.max(g, o.calm || 0)) * (1 - L);
       // (nadie bracea igual dos veces: la amplitud respira despacio, cada brazo a su aire)
       const tt = o.time || 0, wob = 1 + 0.07 * Math.sin(tt * 0.83 + a.side) + 0.045 * Math.sin(tt * 0.47 + 2.1 * a.side);
       const ph = o.phase + (a.side > 0 ? 0 : 0.012), amp = A * (a.side > 0 ? 1 : 0.94) * sw * wob * (1 - 0.85 * D);
       const s1 = Math.cos(tau * ph) * a.side, s2 = Math.cos(tau * (ph - 0.035)) * a.side, s3 = Math.cos(tau * (ph - 0.09)) * a.side;
       // con un gesto en marcha el brazo va a una pose de reposo (codo a noventa junto al cuerpo) y el gesto gira desde ahí
-      const th = mix(th0 + amp * s1, -38, g), fl = mix(f0 + fA * s2 * sw + f2 * Math.cos(2 * tau * ph), 89, g);
+      // (en cuesta el brazo cuelga según la gravedad, no según la banda, y empuja más)
+      const th = mix(th0 - (o.slope || 0) + amp * (1 + 0.03 * (o.slope || 0)) * s1, -38, g), fl = mix(f0 + fA * s2 * sw + f2 * Math.cos(2 * tau * ph), 89, g);
       let ab = mix(abd, 30, g), yw = mix(yaw0 + yawA * s1 * sw, 0, g), thA = th, flA = fl;
       if (L > 0.001) { thA = mix(th, 6, L); flA = mix(fl, o.liftFlex ?? 12, L); ab = mix(ab, o.liftAng ?? 150, L); yw = mix(yw, 0, L); }
       // soltar los brazos: cuelgan casi rectos y se sacuden (lo que hace una corredora al empezar a recuperar)
       if (D > 0.001) { thA = mix(thA, 3 + 5 * Math.sin(tt * 13 + a.side), D); flA = mix(flA, 14 + 9 * Math.sin(tt * 15 + 1.3 * a.side), D); ab = mix(ab, 11, D); }
+      // celebración: cada brazo a la pose que le manda la escena (hombro, codo, apertura, giro)
+      if (C > 0.001) { const P = a.side > 0 ? o.cheer.l : o.cheer.r; thA = mix(thA, P[0], C); flA = mix(flA, P[1], C); ab = mix(ab, P[2], C); yw = mix(yw, P[3], C); }
       rZ.setFromAxisAngle(ZA, -a.side * yw * D2R); rY.setFromAxisAngle(YA, -a.side * ab * D2R);
       rS.copy(rZ).multiply(rY);
       // brazo
@@ -479,6 +658,7 @@ export async function createBody(ctx, { base, ENV, U }) {
     tIdle += s.dt;
     const wIdle = 1 - w, wWalk = w * (1 - r1), wJog = w * r1 * (1 - r2), wSpr = w * r1 * r2;
     let first = true;
+    clips.idle.wNow = wIdle; clips.walk.wNow = wWalk; clips.jog.wNow = wJog; clips.sprint.wNow = wSpr;
     if (wIdle > 0.0001) { add('idle', tIdle / clips.idle.dur, wIdle, first); first = false; }
     if (wWalk > 0.0001) { add('walk', s.phase, wWalk, first, 1, 1, 0.85); first = false; }
     if (wJog > 0.0001) { add('jog', s.phase, wJog, first, (s.bounce ?? 1) * amp, amp, ampT); first = false; }
@@ -494,22 +674,35 @@ export async function createBody(ctx, { base, ENV, U }) {
       bones[k].quaternion.set(Q[o] / l, Q[o + 1] / l, Q[o + 2] / l, Q[o + 3] / l);
     }
     // con la zancada recortada la pierna de apoyo no llega a estirarse del todo: se baja la cadera lo justo para que pise
-    bones[iPel].position.set(PV[0], PV[1], PV[2] - 0.028 * w * sstep(8.0, 12.0, v));
+    // POSTURA DE CORREDORA (v25, `__LUCIA_FINO = 0` vuelve a la de antes): ver posture()
+    const FINO = clamp(globalThis.__LUCIA_FINO ?? 1, 0, 1), kf = FINO * (wJog + wSpr);
+    bones[iPel].position.set(PV[0], PV[1], PV[2] - 0.028 * w * sstep(8.0, 12.0, v) * (1 - FINO));
     // postura de cinta: las carreras de la biblioteca van muy echadas hacia delante (de videojuego); aquí se endereza
     // el tronco y la cabeza vuelve a mirar al frente. s.upright = cuánto (1 = del todo)
-    const back = (s.upright ?? 1) * (15 * wJog + 5 * wSpr);          // en el tramo rápido se echa algo más adelante
+    const back = (1 - FINO) * (s.upright ?? 1) * (15 * wJog + 5 * wSpr);          // en el tramo rápido se echa algo más adelante
     // … y van «sentadas» (cadera atrás, tronco adelante): la pelvis se endereza unos grados; los pies los recoloca el anclaje
-    const tilt = (globalThis.__LUCIA_TILT ?? 1) * (s.upright ?? 1) * (4 * wJog + 9 * wSpr);
+    const tilt = (1 - FINO) * (globalThis.__LUCIA_TILT ?? 1) * (s.upright ?? 1) * (4 * wJog + 9 * wSpr);
     if (tilt > 0.01) turn('pelvis', XA, -tilt);
     if (back > 0.01 || tilt > 0.01) { turn('spine_01', XA, -back * 0.55); turn('spine_02', XA, -back * 0.45); turn('neck_01', XA, back * 0.55 + tilt * 0.55); }
+    if (kf > 0.001) posture(kf, wJog, wSpr);
+    if (Math.abs(s.slope || 0) > 0.05) slopeFit(s.slope);
     // brazos de corredora: los codos más pegados al cuerpo que en la animación (que los abre mucho)
     if (PROC) {
       // con un gesto en marcha, ese brazo deja de bracear para que el gesto se lea
       // (un gesto de un brazo lo lleva a su pose de reposo; uno de los dos brazos solo acorta el braceo, sin sacarlos de sitio)
       const gr = gw > 0.001 && RIGHT.has(g.kind) ? gw * 0.85 : 0, calm = gw > 0.001 && BOTH.has(g.kind) ? gw * 0.55 : 0;
       const lf = s.lift || 0;
-      arms({ k: Math.max(w, lf), phase: s.phase, v, run: r1, gl: 0, gr: Math.max(gr, s.raise || 0), calm, lift: lf, liftAng: s.liftAng, liftFlex: s.liftFlex, liftOpen: s.liftOpen, drop: s.drop || 0, time: s.time || 0 });
+      const ch = s.cheer, cw = ch ? ch.w : 0;
+      // (celebración) el hombro sube ANTES de colocar el brazo: como en una persona, de los ~155° que sube el brazo un
+      // tercio lo pone la cintura escapular (clavícula y omóplato) y el resto la articulación; así el brazo gira menos
+      // respecto al hombro y la axila no se retuerce
+      if (cw > 0.001) { const e = (globalThis.__LUCIA_SHK ?? 1) * ch.sh * cw; turn('clavicle_l', YA, -e); turn('clavicle_r', YA, e); turn('clavicle_l', ZA, -0.35 * e); turn('clavicle_r', ZA, 0.35 * e); }
+      arms({ k: Math.max(w, lf, cw), cheer: ch, slope: s.slope || 0, phase: s.phase, v, run: r1, gl: 0, gr: Math.max(gr, s.raise || 0), calm, lift: lf, liftAng: s.liftAng, liftFlex: s.liftFlex, liftOpen: s.liftOpen, drop: s.drop || 0, time: s.time || 0 });
       if (s.drop > 0.01) { fingers('l', 31, s.drop); fingers('r', 31, s.drop); }
+      if (cw > 0.001) {      // el cuerpo acompaña: saca pecho, suben los hombros, puños cerrados, un punto de balanceo
+        turn('spine_03', XA, -0.5 * ch.arch); turn('spine_02', XA, -0.3 * ch.arch); turn('spine_01', XA, -0.2 * ch.arch); turn('spine_02', YA, ch.sway);
+        fingers('l', 0, cw); fingers('r', 0, cw);
+      }
       if (lf > 0.001) { turn('spine_03', XA, -6 * lf); turn('spine_02', XA, -3 * lf); turn('clavicle_l', YA, -7 * lf); turn('clavicle_r', YA, 7 * lf); }
     } else {
       const tuck = (s.tuck ?? 1) * (11 * wJog + 9 * wSpr + 3 * wWalk);
@@ -534,7 +727,7 @@ export async function createBody(ctx, { base, ENV, U }) {
       turn('upperarm_l', XA, q[6] * rp); turn('upperarm_l', YA, q[7] * rp); turn('upperarm_l', ZA, q[8] * rp);
       turn('lowerarm_l', XA, q[9] * rp); turn('lowerarm_l', YA, q[10] * rp); turn('lowerarm_l', ZA, q[11] * rp);
     }
-    if (gw > 0.001) gesture(g.kind, gw, g.t || 0, g.n || 0);
+    if (gw > 0.001) gesture(g.kind, gw, g.t || 0, g.n || 0, kf);
     // cuenta atrás: el número, también con los dedos
     if (s.raise > 0.2 && s.count >= 1 && s.count <= 3) fingers('r', NUM[s.count], Math.min(1, (s.raise - 0.2) * 2.2));
     // cabeceo al hablar
@@ -545,12 +738,14 @@ export async function createBody(ctx, { base, ENV, U }) {
     // coleta: se echa atrás con la velocidad y se balancea a un lado y otro con cada zancada (el segundo tramo, con retraso)
     if (byName.pony_01 != null) {
       const run = w * (0.35 + 0.65 * r1), a2 = Math.PI * 2;
-      turn('pony_01', XA, 5 + 12 * run + 5 * run * Math.cos(a2 * 2 * (s.phase - 0.08)));
-      turn('pony_01', YA, 13 * run * Math.sin(a2 * (s.phase - 0.10)));
+      const ps = ponySwing;                               // las coletas de prueba culebrean menos (0 = pieza rígida)
+      turn('pony_01', XA, (ps < 1 ? 3 : 5) + (ps < 1 ? 7 : 12) * run + 5 * run * Math.cos(a2 * 2 * (s.phase - 0.08)));
+      turn('pony_01', YA, 13 * ps * run * Math.sin(a2 * (s.phase - 0.10)));
       turn('pony_02', XA, 6 * run + 7 * run * Math.cos(a2 * 2 * (s.phase - 0.20)));
-      turn('pony_02', YA, 17 * run * Math.sin(a2 * (s.phase - 0.24)));
+      turn('pony_02', YA, 17 * ps * run * Math.sin(a2 * (s.phase - 0.24)));
     }
-    if ((globalThis.__LUCIA_FEET ?? 1) > 0) plantFeet(s);
+    if ((globalThis.__LUCIA_FEET ?? 1) > 0) plantFeet(s, FINO);
+    if (kf > 0.001) soles();
   }
   const RIGHT = new Set(['sube', 'baja', 'animo', 'bien', 'agua', 'hola', 'dedos', 'pulgar', 'cabeza']), BOTH = new Set(['pecho', 'calma', 'brazos']);
   // dedos de cada mano: pulgar, índice, corazón, anular, meñique (cada uno con sus falanges)
@@ -587,7 +782,8 @@ export async function createBody(ctx, { base, ENV, U }) {
    * Gestos CON SENTIDO: Lucía hace lo que dice. Giros sobre los ejes del esqueleto (X lateral, Y delante-atrás, Z vertical),
    * w = cuánto (0..1, entra y sale suave), t = segundos desde que empezó la frase.
    */
-  function gesture(kind, w, t, n) {
+  const HEAD_G0 = [-49, 34, 21, -58, 8, -27], HEAD_G1 = [-39, 42, 11.5, -57.5, 8, -17];
+  function gesture(kind, w, t, n, fino = 0) {
     const pump = Math.sin(t * 6.5), up = Math.max(0, pump);
     switch (kind) {
       case 'pecho':    // «relaja los hombros y abre el pecho»: hombros atrás y abajo, pecho arriba, brazos algo abiertos
@@ -626,8 +822,10 @@ export async function createBody(ctx, { base, ENV, U }) {
         // (ángulos buscados midiendo la punta del índice contra la sien; el brazo parte de su postura media para que
         //  salga igual andando que esprintando)
         toMean(GEST_ARM_R, w);
-        turn('upperarm_r', XA, -49 * w); turn('upperarm_r', YA, 34 * w); turn('upperarm_r', ZA, 21 * w);
-        turn('lowerarm_r', XA, -58 * w); turn('lowerarm_r', YA, 8 * w); turn('lowerarm_r', ZA, -27 * w); fingers('r', 2, w); break;
+        { const q = globalThis.__LUCIA_HEADG || (fino > 0.5 ? HEAD_G1 : HEAD_G0);      // (v25: con la postura nueva la cabeza va más atrás y más alta: ángulos buscados de nuevo)
+          turn('upperarm_r', XA, q[0] * w); turn('upperarm_r', YA, q[1] * w); turn('upperarm_r', ZA, q[2] * w);
+          turn('lowerarm_r', XA, q[3] * w); turn('lowerarm_r', YA, q[4] * w); turn('lowerarm_r', ZA, q[5] * w); fingers('r', 2, w); }
+        break;
       default: break;
     }
   }
@@ -652,6 +850,7 @@ export async function createBody(ctx, { base, ENV, U }) {
       ball: new THREE.Vector3(pB.x, pB.y, 0).sub(pF).applyQuaternion(inv),                   // bajo el metatarso
       hinge: new THREE.Vector3(1, 0, 0).applyQuaternion(q0.clone().invert()),                // eje de la rodilla, en ejes del muslo
       on: false, pt: 1, t: 0, lock: new THREE.Vector3(), off: new THREE.Vector3(), yPrev: null,
+      cH: new THREE.Vector3(), cA: new THREE.Vector3(), cQ: new THREE.Quaternion(),
     };
   });
   const H = new THREE.Vector3(), K = new THREE.Vector3(), A = new THREE.Vector3(), T = new THREE.Vector3(), hp = new THREE.Vector3(), bp = new THREE.Vector3();
@@ -659,7 +858,7 @@ export async function createBody(ctx, { base, ENV, U }) {
   const va = new THREE.Vector3(), vb = new THREE.Vector3(), vn = new THREE.Vector3(), vt = new THREE.Vector3();
   const EPS_ON = 0.034, EPS_OFF = 0.058;
   let pelDrop = 0;
-  function plantFeet(s) {
+  function plantFeet(s, fino = 0) {
     const dt = Math.min(0.05, Math.max(0.001, s.dt || 0.016)), vms = Math.max(0, s.v || 0) / 3.6;
     let need = 0;
     if (pelDrop > 0.0005) bones[iPel].position.z -= pelDrop;
@@ -685,28 +884,121 @@ export async function createBody(ctx, { base, ENV, U }) {
       T.copy(A).add(L.off);
       // alcance: la pierna no se estira más de lo que da; si falta, la cadera baja un poco en el fotograma siguiente
       vt.copy(T).sub(H); let d = vt.length(); const max = (L.L1 + L.L2) * 0.997;
-      if (d > max) { if (L.on) need = Math.max(need, d - max); if (d > max * 1.03) L.on = false; vt.multiplyScalar(max / d); T.copy(H).add(vt); d = max; }
-      if (L.off.lengthSq() < 1e-8) continue;
-      // 1) rodilla: el ángulo que da esa distancia (dos pasadas: el eje real de la rodilla no es exacto)
-      const cosK = clamp((L.L1 * L.L1 + L.L2 * L.L2 - d * d) / (2 * L.L1 * L.L2), -1, 1), flexDes = Math.PI - Math.acos(cosK);
-      for (let it = 0; it < 2; it++) {
-        va.copy(K).sub(H).normalize(); vb.copy(A).sub(K).normalize();
-        const flexCur = Math.acos(clamp(va.dot(vb), -1, 1));
-        vn.copy(L.hinge).applyQuaternion(qT).normalize();
-        qr.setFromAxisAngle(vn, flexDes - flexCur);
-        qn.copy(qT).invert().multiply(qr).multiply(qT).multiply(L.calf.quaternion); L.calf.quaternion.copy(qn);
-        wOf(L.cF, A, qC);
+      // (v25) si la pierna no llega con la punta anclada, lo que sube es el talón —como al despegar—, no baja la cadera
+      if (fino > 0 && L.on && L.pt === 1 && d > max) {
+        for (let it = 0; it < 9 && d > max; it++) {
+          qr.setFromAxisAngle(XA, 0.06 * fino); T.sub(L.lock).applyQuaternion(qr).add(L.lock); qFw.premultiply(qr);
+          vt.copy(T).sub(H); d = vt.length();
+        }
       }
-      // 2) muslo: lleva el tobillo a su sitio
-      va.copy(A).sub(H).normalize(); vb.copy(T).sub(H).normalize();
-      qr.setFromUnitVectors(va, vb);
-      wOf(L.cP, vt, qPp);
-      qn.copy(qPp).invert().multiply(qr).multiply(qPp).multiply(L.thigh.quaternion); L.thigh.quaternion.copy(qn);
-      // 3) el pie conserva su orientación (la del clip: talón, planta, punta)
-      wOf(L.cC, vt, qC);
-      L.foot.quaternion.copy(qC).invert().multiply(qFw);
+      if (d > max) { if (L.on) need = Math.max(need, d - max); if (d > max * 1.03) L.on = false; vt.multiplyScalar(max / d); T.copy(H).add(vt); d = max; }
+      if (L.off.lengthSq() < 1e-8 && !(fino > 0 && L.on)) continue;
+      solveLeg(L, T, qFw);
     }
     pelDrop += (Math.min(0.06, need * 1.6) - pelDrop) * (1 - Math.exp(-dt * (need > pelDrop ? 30 : 6)));
+  }
+
+  /** Resuelve una pierna: el tobillo va a T (espacio del esqueleto) y el pie queda con la orientación qFoot (del mundo). */
+  function solveLeg(L, Tg, qFoot) {
+    wOf(L.cT, H, qT); wOf(L.cC, K, qC); wOf(L.cF, A, qC);
+    vt.copy(Tg).sub(H); const d = Math.min(vt.length(), (L.L1 + L.L2) * 0.997);
+    // 1) rodilla: el ángulo que da esa distancia (dos pasadas: el eje real de la rodilla no es exacto)
+    const cosK = clamp((L.L1 * L.L1 + L.L2 * L.L2 - d * d) / (2 * L.L1 * L.L2), -1, 1), flexDes = Math.PI - Math.acos(cosK);
+    for (let it = 0; it < 2; it++) {
+      va.copy(K).sub(H).normalize(); vb.copy(A).sub(K).normalize();
+      const flexCur = Math.acos(clamp(va.dot(vb), -1, 1));
+      vn.copy(L.hinge).applyQuaternion(qT).normalize();
+      qr.setFromAxisAngle(vn, flexDes - flexCur);
+      qn.copy(qT).invert().multiply(qr).multiply(qT).multiply(L.calf.quaternion); L.calf.quaternion.copy(qn);
+      wOf(L.cF, A, qC);
+    }
+    // 2) muslo: lleva el tobillo a su sitio
+    va.copy(A).sub(H).normalize(); vb.copy(Tg).sub(H).normalize();
+    qr.setFromUnitVectors(va, vb);
+    wOf(L.cP, vt, qPp);
+    qn.copy(qPp).invert().multiply(qr).multiply(qPp).multiply(L.thigh.quaternion); L.thigh.quaternion.copy(qn);
+    // 3) el pie conserva su orientación (la del clip: talón, planta, punta)
+    wOf(L.cC, vt, qC);
+    L.foot.quaternion.copy(qC).invert().multiply(qFoot);
+  }
+
+  // ── POSTURA DE CORREDORA (v25, 5 dic 2026). Nacho: «cuando sale de perfil va agachada». Medido (herramientas/
+  //    medir-postura.js): con los clips de la biblioteca la rodilla va doblada 55–72° durante TODO el apoyo (una corredora:
+  //    ~20° al pisar, ~40° a medio apoyo, ~20° al despegar), pisa de puntillas, el muslo no pasa nunca por detrás de la
+  //    cadera y a ritmo rápido el tronco cae 24° y la cabeza se adelanta 22 cm. Aquí, sobre la pose del clip:
+  //      1. la cadera sube hasta donde la pierna de apoyo queda casi estirada, y sube y baja menos;
+  //      2. pelvis, pecho y cabeza se llevan a su inclinación de corredora (pocos grados, algo más al esprintar);
+  //      3. cada pierna se resuelve de nuevo (cadera–rodilla–tobillo) hacia el tobillo del clip: el pie apoya la planta
+  //         en vez de ir de puntillas, y el talón sube solo al final del apoyo. Las dos piernas pasan por las mismas
+  //         cuentas y el plano de la rodilla es el del clip: ninguna «se va».
+  const RESTW = {};
+  for (const nm of ['pelvis', 'spine_03', 'Head']) { const q = new THREE.Quaternion(); fkOf(restQ, 0, byName[nm], q, null); RESTW[nm] = q.invert(); }
+  function pitchOf(nm) {            // grados que el hueso cae hacia delante respecto a su reposo
+    const b = bones[byName[nm]]; parentQ(b, qp);
+    qa.copy(qp).multiply(b.quaternion).multiply(RESTW[nm]); va.set(0, 0, 1).applyQuaternion(qa);
+    return Math.atan2(-va.y, va.z) * 180 / Math.PI;
+  }
+  const Tg = new THREE.Vector3(), qFg = new THREE.Quaternion();
+  const FINE = Object.assign({ zLow: 0.884, osc: 0.62, reach: 0.85, pel: [3, 6], chest: [6, 11], head: [1, 3], neck: 0.3, flat: [0.7, 0.4], shift: [0.02, 0.03], stride: [1, 0.86], track: 0.92, sym: 1 }, globalThis.__LUCIA_FINE || {});
+  const dbg = {};
+  function posture(kf, wJ, wS) {
+    const fast = wS / Math.max(1e-4, wJ + wS), F = Object.assign(FINE, globalThis.__LUCIA_FINE || {});      // 0 = trote … 1 = sprint
+    // a) las piernas tal como las deja el clip
+    for (const L of LEGS) { wOf(L.cT, H, qT); wOf(L.cF, A, qFw); L.cH.copy(H); L.cA.copy(A); L.cQ.copy(qFw); }
+    // b) cadera alta: a medio apoyo, a la altura que deja la rodilla a unos 40°; el vaivén, recortado
+    const pp = bones[iPel].position;
+    pp.z += (F.zLow + F.osc * (PV[2] - PZmin) - pp.z) * kf;
+    // c) tronco: pelvis, pecho y cabeza a su inclinación
+    let e = (pitchOf('pelvis') - mix(F.pel[0], F.pel[1], fast)) * kf; dbg.pel = e; turn('pelvis', XA, -e);
+    e = (pitchOf('spine_03') - mix(F.chest[0], F.chest[1], fast)) * kf / 3; dbg.chest = e * 3; turn('spine_01', XA, -e); turn('spine_02', XA, -e); turn('spine_03', XA, -e);
+    e = (pitchOf('Head') - mix(F.head[0], F.head[1], fast)) * kf; dbg.head = e; turn('neck_01', XA, -e * F.neck); turn('Head', XA, -e * (1 - F.neck));
+    // d) piernas
+    { let a0 = 0, a1 = 0; for (const k in clips) { const c = clips[k], wg = c.wNow || 0; a0 += wg * c.peak[0]; a1 += wg * c.peak[1]; }
+      const mid = (a0 + a1) / 2; LEGS[0].kz = a0 > 0.17 ? (mid - 0.16) / (a0 - 0.16) : 1; LEGS[1].kz = a1 > 0.17 ? (mid - 0.16) / (a1 - 0.16) : 1; }
+    const px = pp.x, flat = mix(F.flat[0], F.flat[1], fast), shift = mix(F.shift[0], F.shift[1], fast);
+    for (const L of LEGS) {
+      wOf(L.cT, H, qT);
+      hp.copy(L.heel).applyQuaternion(L.cQ).add(L.cA); bp.copy(L.ball).applyQuaternion(L.cQ).add(L.cA);
+      // el pie de apoyo, de puntillas en el clip, baja el talón (menos cuanto más atrás va: al despegar sí sube)
+      const g = 1 - sstep(0.04, 0.13, bp.z), late = sstep(0.04, 0.26, bp.y - L.cH.y);      // (en los clips recortados el pie de apoyo llega a flotar 4–6 cm: cuenta como apoyo)
+      const th = Math.max(0, Math.atan2(hp.z - bp.z, Math.max(0.02, Math.abs(hp.y - bp.y))));
+      qr.setFromAxisAngle(XA, -th * g * (1 - late) * flat); qFg.copy(qr).multiply(L.cQ);
+      Tg.copy(L.cA).sub(bp).applyQuaternion(qr).add(bp);
+      // el tobillo, respecto a la cadera nueva: misma zancada, un poco más atrás (la cadera encima del apoyo, no detrás)
+      const dy = Tg.y - L.cH.y;                                                          // (−) delante de la cadera · (+) detrás
+      Tg.x = px + (Tg.x - px) * F.track; Tg.y = H.y + dy * (dy < 0 ? F.reach : mix(F.stride[0], F.stride[1], fast)) + shift;
+      hp.copy(L.heel).applyQuaternion(qFg).add(Tg); bp.copy(L.ball).applyQuaternion(qFg).add(Tg);
+      // las dos piernas, iguales: en el clip de sprint el talón izquierdo sube 12 cm más que el derecho al recogerse
+      if (Tg.z > 0.16) Tg.z = 0.16 + (Tg.z - 0.16) * (1 + (L.kz - 1) * F.sym);
+      const low = Math.min(hp.z, bp.z); if (low < 0) Tg.z -= low;                       // la suela, nunca bajo la banda
+      if (kf < 0.999) { wOf(L.cF, A, qn); Tg.sub(A).multiplyScalar(kf).add(A); qFg.copy(qn.slerp(qFg, kf)); }
+      solveLeg(L, Tg, qFg);
+    }
+  }
+  /**
+   * CUESTA (v29). El esqueleto entero va inclinado con la banda (la escena gira a Lucía con la cinta): los pies pisan
+   * igual que en llano. Aquí el cuerpo vuelve a la vertical, como quien sube una cuesta: pelvis y tronco se echan
+   * adelante lo que sube la banda y un poco más (se corre inclinado desde los tobillos), la cadera se adelanta para
+   * quedar encima del apoyo, la cabeza sigue mirando al frente y las piernas se resuelven de nuevo hacia donde ya pisaban.
+   * deg = ángulo de la banda en grados.
+   */
+  function slopeFit(deg) {
+    for (const L of LEGS) { if (!L.sA) { L.sA = new THREE.Vector3(); L.sQ = new THREE.Quaternion(); } wOf(L.cF, A, qFw); L.sA.copy(A); L.sQ.copy(qFw); }
+    const lean = 0.40 * deg;
+    turn('pelvis', XA, 0.85 * deg);
+    turn('spine_01', XA, (0.15 * deg + lean) / 3); turn('spine_02', XA, (0.15 * deg + lean) / 3); turn('spine_03', XA, (0.15 * deg + lean) / 3);
+    turn('neck_01', XA, -0.5 * lean); turn('Head', XA, -0.3 * lean);
+    bones[iPel].position.y -= 0.9 * Math.tan(deg * D2R) * 0.8;
+    for (const L of LEGS) solveLeg(L, L.sA, L.sQ);
+  }
+  /** Último repaso: ninguna suela bajo la banda (z = 0). */
+  function soles() {
+    for (const L of LEGS) {
+      wOf(L.cF, A, qFw);
+      hp.copy(L.heel).applyQuaternion(qFw).add(A); bp.copy(L.ball).applyQuaternion(qFw).add(A);
+      const low = Math.min(hp.z, bp.z);
+      if (low < -0.002) { Tg.copy(A); Tg.z -= low; qFg.copy(qFw); solveLeg(L, Tg, qFg); }
+    }
   }
 
   /** Pies en el espacio de `space` (Object3D): [[x, y, altura, –]…] para las sombras de la banda. */
@@ -718,5 +1010,17 @@ export async function createBody(ctx, { base, ENV, U }) {
     });
     return feet;
   }
-  return { mesh, update, feetIn, head, clips, bones, byName, get runK() { return runK; } };
+  /** Segmentos del cuerpo (en el MUNDO) para su sombra bajo la luz principal: espinillas, muslos, tronco y cabeza. */
+  const SEG = [['foot_l', 'calf_l', 0.050], ['foot_r', 'calf_r', 0.050], ['calf_l', 'thigh_l', 0.068], ['calf_r', 'thigh_r', 0.068],
+    ['pelvis', 'neck_01', 0.135], ['Head', 'Head', 0.115],
+    ['upperarm_l', 'lowerarm_l', 0.046], ['upperarm_r', 'lowerarm_r', 0.046], ['lowerarm_l', 'middle_01_l', 0.040], ['lowerarm_r', 'middle_01_r', 0.040]]
+    .map(([a, b, r]) => ({ a: bones[byName[a]], b: bones[byName[b]], r, pa: new THREE.Vector3(), pb: new THREE.Vector3(), head: a === 'Head' }));
+  function segments() {
+    mesh.updateMatrixWorld(true);
+    for (const g of SEG) { g.pa.setFromMatrixPosition(g.a.matrixWorld); g.pb.setFromMatrixPosition(g.b.matrixWorld); if (g.head) { g.pa.y += 0.10; g.pb.y += 0.10; } }
+    for (let i = 0; i < NCAP; i++) { U.uCapA.value[i].copy(SEG[i].pa); U.uCapB.value[i].copy(SEG[i].pb); U.uCapR.value[i] = SEG[i].r; }      // las mismas, para la sombra propia
+    U.uSelf.value = clamp(globalThis.__LUCIA_SELF ?? 1, 0, 1); U.uMat.value = clamp(globalThis.__LUCIA_MAT ?? 1, 0, 1); { const sb = globalThis.__LUCIA_SB; if (sb) U.uSB.value.set(sb[0], sb[1], sb[2]); }
+    return SEG;
+  }
+  return { mesh, update, feetIn, segments, smear, head, clips, bones, byName, dbg, get runK() { return runK; } };
 }
