@@ -44,6 +44,7 @@ import { amrapResultText, amrapCompare } from '../training/amrap.js';
 import { boxHudModel, mountBoxHud } from '../player/hud-box.js';
 import { luciaHudModel, mountLuciaHud } from '../player/hud-lucia.js';
 import { loadRoute, loadCatalog, applyRouteWorld, worldEligible, worldRouteKm } from '../training/route-class.js';
+import { breathPattern, breathCadence, breathPeriodSec, breathSplit, breathText, breathShouldSpeak, breathSpoken } from '../training/breath.js';
 
 /** Hápticas que marca el reloj de la clase (cuenta atrás, cambio de tramo, final): en la app nativa las da el
  *  Apple Watch en la muñeca, así que el iPhone no vibra; en Safari se mantienen. */
@@ -452,6 +453,10 @@ export function mount(el, { params = {}, query = {} } = {}) {
   let luciaHud = false;       // mundo Lucía: la coach corre en el centro de la pantalla y la clase lleva su marcador compacto
   let luciaMk = null;         // { update, destroy } del marcador de Lucía (hud-lucia.js)
   let boxRes = null;          // resultado del último bloque AMRAP (dato del motor + récord) para el marcador y la pizarra
+  // Guía de respiración (js/training/breath.js): el patrón del tramo en pasos, con voz al cambiar y un punto que late
+  const breathOn = breathGuideOn();
+  let breathSt = null;        // lo ya dicho con voz (breathSpoken)
+  let breathAnims = [];       // animaciones del punto (Web Animations), para pararlas al cambiar de ritmo
   let tvHintT = null;
   let finale = false;         // plano final en curso
   let vpTimer = null;
@@ -1232,6 +1237,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
             <div class="hud-bugs__slot" data-ref="bugs" aria-live="polite"></div>
             <div class="hud-notes" data-ref="notes" role="status" aria-live="polite"></div>
           </div>
+          ${breathOn ? `<div class="hud-breath hud-breath--side" data-ref="breath2" hidden><i class="hud-breath__dot" aria-hidden="true"></i><b class="hud-breath__pat num"></b><span class="hud-breath__lbl">Respira</span></div>` : ''}
           <section class="hud-speed" data-ref="hero">
             <div class="hud-speed__core">
               <div class="hud-state">${icon('pause', 11)}<span>En pausa</span></div>
@@ -1262,6 +1268,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
                 <div class="hud-pulse__meta"><span class="hud-pulse__st" data-ref="pulseSt"></span><span class="num" data-ref="pulseObj"></span></div>
               </div>
               <div class="hud-ghost num" data-ref="ghost" hidden></div>
+              ${breathOn ? `<div class="hud-breath" data-ref="breath" hidden><i class="hud-breath__dot" aria-hidden="true"></i><span class="hud-breath__lbl">Respira</span><b class="hud-breath__pat num"></b></div>` : ''}
             </div>
           </section>
           <div class="hud-ctl" data-ref="ctl">
@@ -2031,9 +2038,19 @@ export function mount(el, { params = {}, query = {} } = {}) {
       && resolveTheme(AUTO_THEME, workout).id === 'vision') return { id: 'vision', auto: true, reason: 'Ventana 3D' };
     // Costa nuevo (laboratorio): la clase va en la Costa (con el interruptor es el paseo a la hora dorada), salvo mundo
     // propio de la clase (test, carrera, especiales) o elección a mano para esta clase
+    // Lucía nueva (laboratorio): la clase va con Lucía (con el interruptor, su cuerpo nuevo), salvo mundo propio de la
+    // clase o elección a mano para esta clase. Va antes que el Costa nuevo: con los dos activados, manda Lucía
+    if (luciaLabOn() && r.id !== 'lucia' && (sessionTheme == null || sessionTheme === AUTO_THEME)
+      && resolveTheme(AUTO_THEME, workout).id === 'vision') return { id: 'lucia', auto: true, reason: 'Lucía nueva' };
+    if (r.id === 'lucia' && luciaLabOn()) return r;
     if (costaLabOn() && r.id !== 'costa' && (sessionTheme == null || sessionTheme === AUTO_THEME)
       && resolveTheme(AUTO_THEME, workout).id === 'vision') return { id: 'costa', auto: true, reason: 'Costa nuevo' };
     return r;
+  }
+
+  /** Lucía nueva (Perfil › Pantalla de entreno › Laboratorio): misma clave que settings.js y themes/lucia.js. */
+  function luciaLabOn() {
+    try { return localStorage.getItem('ritmup.lucia.modelo') === '6'; } catch { return false; }
   }
 
   /** Costa nuevo (Perfil › Pantalla de entreno › Laboratorio): misma clave que settings.js y themes/costa.js. */
@@ -2053,6 +2070,60 @@ export function mount(el, { params = {}, query = {} } = {}) {
   /** ¿Esta clase va en el box? Interruptor activado, la clase tiene un bloque AMRAP y no se ha elegido otro mundo a mano. */
   function boxWanted() {
     return boxLab && (sessionTheme == null || sessionTheme === AUTO_THEME) && !!workout?.segments?.some((g) => g && g.amrap);
+  }
+  /** Guía de respiración (Perfil › Pantalla de entreno › Laboratorio): misma clave que ../screens/settings.js. */
+  function breathGuideOn() {
+    try { return localStorage.getItem('ritmup.breath') === 'on'; } catch { return false; }
+  }
+  /** Para el latido del punto (cambio de ritmo, pausa o fin). */
+  function breathStop() {
+    for (const a of breathAnims) { try { a.cancel(); } catch { /* ya parada */ } }
+    breathAnims = [];
+  }
+  /**
+   * Guía de respiración, en cada tic: el patrón del tramo («3 · 2» = coge aire en tres pasos, suéltalo en dos), un punto
+   * que se hincha al coger aire y se encoge al soltarlo al ritmo de tu cadencia (la del reloj; si no llega, estimada por
+   * la velocidad), y la voz de la coach cuando el patrón cambia. El reloj no mide la respiración: esto guía, no comprueba.
+   */
+  function breathTick(s) {
+    const els = [refs.breath, refs.breath2].filter(Boolean);
+    const seg = s?.segment;
+    if (s?.status !== 'running' || !seg || workout.isTest) {
+      if (cache.brKey) { cache.brKey = ''; cache.brPat = null; breathStop(); for (const el of els) el.hidden = true; }
+      return;
+    }
+    const p = breathPattern(seg.zone);
+    cache.brPat = p;   // lo lee también el marcador de Lucía (luciaSync)
+    const spm = breathCadence(speedTrack ? Number(speedTrack.view(Date.now())?.cadence) || 0 : 0, s.currentSpeed);
+    const per = breathPeriodSec(p, spm);
+    // (el ritmo se rehace solo si cambia de verdad: la cadencia del reloj baila un par de pasos)
+    const key = `${p.id}:${Math.round(per * 10)}`;
+    if (cache.brKey !== key) {
+      cache.brKey = key;
+      breathStop();
+      const split = breathSplit(p);
+      for (const el of els) {
+        el.hidden = false;
+        el.setAttribute('aria-label', breathText(p));
+        const pat = el.querySelector('.hud-breath__pat');
+        if (pat && pat.textContent !== p.label) pat.textContent = p.label;
+        const dot = el.querySelector('.hud-breath__dot');
+        if (dot && !reducedMotion() && typeof dot.animate === 'function') {
+          try {
+            breathAnims.push(dot.animate(
+              [{ transform: 'scale(.45)', opacity: 0.55 }, { transform: 'scale(1)', opacity: 1, offset: split }, { transform: 'scale(.45)', opacity: 0.55 }],
+              { duration: Math.max(600, per * 1000), iterations: Infinity, easing: 'ease-in-out' },
+            ));
+          } catch { /* sin animación: queda el patrón escrito */ }
+        }
+      }
+      sceneEvent('breath', { id: p.id, in: p.in, out: p.out, per: Math.round(per * 100) / 100 });
+    }
+    const t = Number(s.totalElapsed) || 0;
+    if (breathShouldSpeak(breathSt, p, { t, segElapsed: Number(s.segElapsed) || 0, segSec: Number(seg.sec) || 0 })) {
+      breathSt = breathSpoken(breathSt, p, t);
+      coachCall('say', 'breath', { id: p.id });
+    }
   }
   /** Mundo Lucía: la coach (una robot) corre de frente en el centro de la pantalla, así que la clase lleva un marcador
    *  compacto que deja libre el centro. Con YouTube o sin 3D no hay mundo: el marcador de siempre.
@@ -2093,6 +2164,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
       next: nx ? { zone: nx.zone, speed: nx.speed, sec: nx.sec } : null,
       km: refs.km?.textContent || fmt.km(s.distanceKm), kcal: refs.kcal?.textContent || '0',
       hr: bpm, hrZone: z, hrObj: obj, np: appMusic && musicOn ? (refs.npTxt?.textContent || '') : '', pulse,
+      // guía de respiración: el patrón del tramo va en su marcador (y ella respira a ese ritmo con el evento 'breath')
+      breath: breathOn && cache.brPat ? { label: cache.brPat.label, in: cache.brPat.in, out: cache.brPat.out } : null,
     }));
     // tu pulso, a la escena: Lucía lo lleva en el pecho, respira y se cansa contigo (se reenvía cada pocos segundos).
     // Va con `zone` y `hrMax`: el pulso grande manda otro 'hr' { bpm, min, max } (franja objetivo) y no deben pisarse.
@@ -3685,6 +3758,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (!root) return;
     // «Ruta real»: el mapa sale con el HUD (también al retomar en pausa) y sigue el km en cada tic
     try { rrTick(s); } catch (err) { reportOnce(err); }
+    if (breathOn) { try { breathTick(s); } catch (err) { reportOnce(err); } }
     if (cache.status !== s.status) {
       cache.status = s.status;
       root.dataset.status = s.status;

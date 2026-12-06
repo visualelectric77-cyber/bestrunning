@@ -17,6 +17,7 @@ const HR_COLORS = ['#64D2FF', '#30D158', '#FFD60A', '#FF9F0A', '#FF375F'];
  * Modelo del marcador a partir de engine.getState().
  * x: { title, n (tramos), elapsed, remaining (textos ya formateados), total (s), zoneName, pace, incl, next ({ zone, speed,
  *      sec } | null), km, kcal, hr (ppm o 0), hrZone (1…5 o 0), hrObj («obj. 106–123» o ''), np (música que suena o ''),
+ *      breath: null | { label: «3 · 2» } (guía de respiración encendida: Lucía respira a ese ritmo y aquí va el patrón),
  *      pulse: null | { st ('wait' | 'in' | 'high' | 'low' | 'rising' | 'falling'), text («En zona», «Alto · +5»…),
  *      obj («Z3 · 138–152»), b0, bw, m (posiciones CSS de la franja objetivo y de la marca), tz (color de la franja) } }
  *   (x.pulse es lo que pinta el pulso grande del HUD de siempre: mismo criterio, también en test VAM y en carrera)
@@ -43,6 +44,7 @@ export function luciaHudModel(s, x = {}) {
     km: x.km || '0,00', kcal: x.kcal || '0',
     pulse: hr > 0 ? String(hr) : '—', pulseColor: hz ? HR_COLORS[hz - 1] : '', pulseZone: hz ? `Z${hz}` : '', hrObj: x.hrObj || '',
     np: x.np || '',
+    breath: x.breath && x.breath.label ? String(x.breath.label) : '',       // guía de respiración: «3 · 2» (pasos cogiendo aire · soltándolo)
     hrOn: !!x.pulse, hrSt: x.pulse?.st || 'wait', hrText: String(x.pulse?.text || '').toUpperCase(), hrGoal: x.pulse?.obj || '',
     b0: x.pulse?.b0 || '0%', bw: x.pulse?.bw || '0%', hm: x.pulse?.m || '0%', tz: x.pulse?.tz || '#fff',
   };
@@ -69,7 +71,7 @@ const TOP = `
     </div>
   </div>`;
 const DATA = `
-  <div class="lx-nums"><span><small>DIST.</small><b class="num" data-k="km"></b><small>km</small></span><span><small>KCAL</small><b class="num" data-k="kcal"></b></span><span class="lx-hr"><small>PULSO</small><b class="num" data-k="pulse"></b><em data-k="pz" hidden></em><small data-k="hrObj"></small></span></div>
+  <div class="lx-nums"><span><small>DIST.</small><b class="num" data-k="km"></b><small>km</small></span><span><small>KCAL</small><b class="num" data-k="kcal"></b></span><span class="lx-hr"><small>PULSO</small><b class="num" data-k="pulse"></b><em data-k="pz" hidden></em><small data-k="hrObj"></small></span><span class="lx-br" data-k="brBox" hidden><small>RESPIRA</small><b class="num" data-k="breath"></b></span></div>
   <div class="lx-np" data-k="npBox" hidden><i></i><i></i><i></i><span data-k="np"></span></div>`;
 
 /** Monta el marcador dentro de `root` (el contenedor del HUD de la pantalla de clase). */
@@ -104,6 +106,9 @@ export function mountLuciaHud(root) {
       const bpm = Number(m.pulse) || 0;
       css('beat', top, '--beat', bpm ? `${(60 / bpm).toFixed(2)}s` : '1s');
     }
+    const br = !!m.breath;
+    if (last.brOn !== br) { last.brOn = br; el.brBox.hidden = !br; data.setAttribute('data-br', br ? '1' : '0'); }
+    if (br) text('breath', m.breath);
     const np = !!m.np;
     if (last.npOn !== np) { last.npOn = np; el.npBox.hidden = !np; }
   }

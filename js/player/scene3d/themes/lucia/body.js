@@ -20,16 +20,17 @@ varying vec3 vUvM;
 #define NCAP 10
 attribute float aCap;                // a qué cápsula pertenece el vértice
 uniform vec3 uCapA[NCAP]; uniform vec3 uCapB[NCAP]; uniform float uCapR[NCAP];
-uniform vec3 uKeyDir; uniform float uCine, uSelf;
-varying float vSh;
-float selfShadow(vec3 P) {
+uniform vec3 uKeyDir; uniform float uCine, uSelf, uSun;
+varying float vSh, vSh2;                // sombra propia bajo la luz de delante · bajo el foco del fondo
+uniform vec3 uSunDir;                   // del pecho de Lucía al foco, en el mundo (room.js)
+float selfShadow(vec3 P, vec3 L) {
   float lit = 1.0; int own = int(aCap + 0.5);
   for (int i = 0; i < NCAP; i++) {
     int df = i > own ? i - own : own - i;
     if (df == 0 || (df == 2 && ((own < 4 && i < 4) || (own >= 6 && i >= 6))) || (own == 5 && i == 4)) continue;
     vec3 a = uCapA[i] - P, b = uCapB[i] - P;
-    float ta = dot(a, uKeyDir), tb = dot(b, uKeyDir);
-    vec3 pa = a - uKeyDir * ta, ba = (b - uKeyDir * tb) - pa;
+    float ta = dot(a, L), tb = dot(b, L);
+    vec3 pa = a - L * ta, ba = (b - L * tb) - pa;
     float h = clamp(-dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
     float d = length(pa + ba * h), t = mix(ta, tb, h);
     float soft = 0.012 + 0.14 * max(t, 0.0), r = uCapR[i];
@@ -47,13 +48,14 @@ void main() {
   vW = wp.xyz;
   vN = normalize(mat3(modelMatrix) * objectNormal);
   vF = aF; vUvM = aUvM; vRest = position;
-  vSh = uCine * uSelf > 0.001 ? mix(1.0, selfShadow(wp.xyz), uCine * uSelf) : 1.0;
+  vSh = uCine * uSelf > 0.001 ? mix(1.0, selfShadow(wp.xyz, uKeyDir), uCine * uSelf) : 1.0;
+  vSh2 = uSun > 0.001 ? mix(1.0, selfShadow(wp.xyz, uSunDir), min(1.0, uCine * 0.85)) : 1.0;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 
 const FRAG = /* glsl */ `
 precision highp float;
-uniform float uGlow, uTime, uTalk, uDigit, uDigitK, uBlink, uLevel, uBpm, uHrPh, uBeatP, uEffort, uBreath;
+uniform float uGlow, uTime, uTalk, uDigit, uDigitK, uBlink, uLevel, uBpm, uHrPh, uBeatP, uEffort, uBreath, uLung, uBrOn, uV3;
 uniform vec3 uHrCol;
 uniform float uBars[${BARS}];
 uniform vec3 uVozCol;
@@ -66,6 +68,7 @@ varying vec3 vN, vW, vRest;
 varying vec4 vF;
 varying vec3 vUvM;
 varying float vSh;                   // 1 = le da la luz principal · 0 = otra parte del cuerpo se la tapa
+varying float vSh2;                  // lo mismo bajo el foco del fondo
 uniform float uMat;                  // v26: acabado nuevo (trama de la fibra, transición cálida de la carcasa)
 uniform vec3 uSB;                    // laca: cuánto baja la difusa de la principal · caja de luz en el cuerpo · en el casco
 ENV_CHUNK
@@ -74,7 +77,7 @@ float digit(vec2 p, float n) {
   float w = 0.13;
   float A = seg(p, vec2(-0.45, 0.9), vec2(0.45, 0.9), w), B = seg(p, vec2(0.5, 0.82), vec2(0.5, 0.08), w), C = seg(p, vec2(0.5, -0.08), vec2(0.5, -0.82), w);
   float D = seg(p, vec2(-0.45, -0.9), vec2(0.45, -0.9), w), E = seg(p, vec2(-0.5, -0.08), vec2(-0.5, -0.82), w), G = seg(p, vec2(-0.42, 0.0), vec2(0.42, 0.0), w);
-  if (n < 1.5) return max(B, C);
+  if (n < 1.5) { vec2 q = p + vec2(0.5, 0.0); return max(seg(q, vec2(0.5, 0.82), vec2(0.5, 0.08), w), seg(q, vec2(0.5, -0.08), vec2(0.5, -0.82), w)); }      // el «1», centrado (antes quedaba pegado a un lado del visor)
   if (n < 2.5) return max(max(max(A, B), max(G, E)), D);
   return max(max(max(A, B), max(G, C)), D);
 }
@@ -94,21 +97,29 @@ float seg7(vec2 p, int n) {
 float gs(float u, float c, float s) { float d = (u - c) / s; return exp(-d * d); }
 // brillo de los reflejos (0 = espejo … 1 = mate). Con el espejo, las luces finas de la sala salían como vetas y esquirlas
 // que corrían por el cuerpo al moverse («grietas»): barniz satinado en la carcasa y fibra más mate.
+#define EYE_Y -0.06
 #define RSHELL 0.50
 #define RFIBER 0.60
 // un latido de electrocardiograma (u 0..1): P, QRS, T
 // carcasa de perla bajo la luz de cine: principal (difusa envolvente + brillo de caja de luz), relleno de la sala y contras
+const vec3 LW = vec3(0.30, 0.59, 0.11);
+// (modelo nuevo) el nácar no se tiñe del todo con la sala: de espaldas, a contraluz, parecía una estatua de oro y se perdía el cobre
+vec3 envP(vec3 d, float r) { vec3 e = envCol(d, r); return mix(e, vec3(dot(e, LW)), 0.50 * uV3); }
 vec3 pearlCine(vec3 N, vec3 V, vec3 R, vec3 alb, float nv, float fres, float ao, float gloss) {
   float so = mix(0.30, 1.0, ao), sh = vSh;
+  vec3 zc = mix(uZone, vec3(dot(uZone, LW)), 0.50 * uV3);
   float kw = keyWrap(N);
   // la carcasa no es yeso: donde la luz se acaba (y en el borde de una sombra) la laca deja pasar un punto de luz cálida
   vec3 warm = vec3(1.0) + uMat * vec3(0.07, 0.01, -0.05) * (4.0 * kw * (1.0 - kw) + 4.0 * sh * (1.0 - sh) * 0.6);
-  vec3 dif = alb * (uKeyCol * warm * kw * sh * mix(1.0, uSB.x, uMat) * (0.30 + 0.70 * ao) + envCol(N, 1.0) * uFill * (0.26 + 0.74 * ao) * (0.80 + 0.20 * sh));
-  vec3 spc = envCol(R, RSHELL) * (0.05 + 0.95 * fres) * so * 0.85 + envCol(R, 0.45) * 0.06 * so
+  vec3 dif = alb * (uKeyCol * warm * kw * sh * mix(1.0, uSB.x, uMat) * (0.30 + 0.70 * ao) + envP(N, 1.0) * uFill * (0.26 + 0.74 * ao) * (0.80 + 0.20 * sh));
+  vec3 spc = envP(R, RSHELL) * (0.05 + 0.95 * fres) * so * 0.85 + envP(R, 0.45) * 0.06 * so
     + uKeyCol * (keySpec(N, V, 90.0) * 0.45 * (1.0 - uMat) + keySpec(N, V, 14.0) * 0.07) * so * sh
     + uKeyCol * softbox(R, mix(0.42, 0.20, gloss)) * mix(uSB.y, uSB.z, gloss) * (0.60 + 0.40 * fres) * so * sh * uMat;      // la caja de luz en la laca
-  vec3 rim = (uZone * 1.5 + vec3(0.10)) * kick(N, nv) * uRim * so;
-  rim += mix(uZone, vec3(1.0), 0.55) * backRim(R, nv) * uStage * 2.6 * so;
+  vec3 rim = (zc * 1.5 + vec3(0.10)) * kick(N, nv) * uRim * so;
+  rim += mix(zc, vec3(1.0), 0.55) * backRim(R, nv) * uStage * mix(2.6, 1.8, uV3) * so;
+  dif *= 1.0 + 0.20 * uV3;      // modelo nuevo: el nácar de frente quedaba gris; un punto más de luz
+  { vec3 sc = mix(zc, vec3(1.0), 0.60) * uSun;      // v36: el foco del fondo le da de lleno en la espalda
+    dif += alb * sc * sunWrap(N) * 0.50 * (0.30 + 0.70 * ao) * vSh2; spc += sc * sunSpec(R, 22.0) * 0.18 * so * vSh2; }
   return min(dif + spc + rim, vec3(mix(1.0, 0.95, uMat)));
 }
 float ecg(float u) { return 0.10 * gs(u, 0.18, 0.035) - 0.13 * gs(u, 0.365, 0.012) + 1.0 * gs(u, 0.40, 0.013) - 0.24 * gs(u, 0.436, 0.014) + 0.22 * gs(u, 0.63, 0.05); }
@@ -128,6 +139,7 @@ void main() {
     float shell = smoothstep(-e, e, F);
     // carcasa: perla con barniz (vira a frío en los bordes)
     vec3 alb = mix(vec3(0.80, 0.79, 0.80), vec3(0.72, 0.76, 0.84), fres * 0.8);
+    if (uV3 > 0.5) alb = mix(vec3(0.82, 0.81, 0.80), vec3(0.93, 0.76, 0.79), fres * 0.7);      // modelo nuevo: nácar que vira a rosa en el borde
     alb = mix(alb, alb * vec3(1.05, 0.94, 0.90), uEffort * 0.5);          // con el esfuerzo, la perla se calienta un punto
     float so = mix(0.30, 1.0, ao);
     vec3 sc = envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, RSHELL) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so;
@@ -137,6 +149,7 @@ void main() {
     vec3 f0 = vec3(0.045, 0.047, 0.052);
     vec3 jc = envCol(R, RFIBER) * (f0 + (1.0 - f0) * fres) * mix(0.25, 1.0, ao) + envCol(N, 1.0) * vec3(0.012) * ao;
     jc += uCine * (uKeyCol * (keySpec(N, V, 34.0) * 0.10 + softbox(R, 0.5) * 0.07 * uMat + keyWrap(N) * 0.012) * vSh + uZone * kick(N, nv) * 0.7 + mix(uZone, vec3(1.0), 0.55) * backRim(R, nv) * uStage * 0.6) * mix(0.25, 1.0, ao);
+    jc += mix(uZone, vec3(1.0), 0.60) * uSun * (sunWrap(N) * 0.03 + sunSpec(R, 30.0) * 0.10) * mix(0.25, 1.0, ao) * vSh2;
     // fibra de carbono: sarga de 2 mm que solo se ve de cerca (de lejos se funde); cada hilo devuelve la luz a su manera
     if (uMat > 0.001) {
       float fw = fwidth(vRest.z) + fwidth(vRest.x) + fwidth(vRest.y);
@@ -189,7 +202,7 @@ void main() {
     col += envCol(R, 0.2) * 0.25 * exp(-abs(F - 0.0006) / 0.0005) * shell;
     // filo de luz del color de la zona
     // marcador de pulso: una ventana rehundida en el propio pecho (coordenadas en metros sobre la superficie)
-    {
+    if (uV3 < 0.5) {
       vec2 p = (vUvM.xy - 0.5) * 0.40;
       vec2 wh = vec2(0.072, 0.050); float wr = 0.016;
       vec2 dq = abs(p) - (wh - wr);
@@ -207,8 +220,14 @@ void main() {
       float yy = mix(0.16 * sin((q.x * 2.0 - uBreath) * 3.14159), ecg(u) * 0.62, on);
       float d = abs(q.y - (-0.60 + yy));
       float hd = 0.40 + 0.60 * smoothstep(0.0, 1.0, fract(q.x * 0.375 - uHrPh * 0.5 + 0.5));
-      scr += (1.0 - smoothstep(0.045, 0.095, d)) * hd * (1.0 - smoothstep(0.82, 0.94, abs(q.x)));
-      scr += exp(-d * d / 0.05) * 0.10 * (1.0 - smoothstep(0.7, 0.95, abs(q.x)));
+      float ln = (1.0 - smoothstep(0.045, 0.095, d)) * hd * (1.0 - smoothstep(0.82, 0.94, abs(q.x)));
+      ln += exp(-d * d / 0.05) * 0.10 * (1.0 - smoothstep(0.7, 0.95, abs(q.x)));
+      // guía de respiración: en vez de la línea, una barra que se llena al coger aire y se vacía al soltarlo
+      vec2 bq = vec2(q.x - clamp(q.x, -0.74, 0.74), q.y + 0.60); float bd = length(bq) - 0.105;
+      float pill = 1.0 - smoothstep(-0.02, 0.02, bd);
+      float fillX = -0.845 + 1.69 * uLung;
+      float bar = pill * (0.14 + 0.86 * (1.0 - smoothstep(fillX - 0.03, fillX + 0.03, q.x)));
+      scr += mix(ln, bar, uBrOn);
       if (on > 0.5) {
         int b = int(uBpm + 0.5); int c2 = b / 100, c1 = (b / 10) % 10, c0 = b % 10;
         float st = 0.50, x0 = c2 > 0 ? -st : -st * 0.5; vec2 sz = vec2(0.19, 0.30); float yc = 0.34;
@@ -223,16 +242,24 @@ void main() {
       float bezel = smoothstep(-aa, aa, sd) * (1.0 - smoothstep(0.0026 - aa, 0.0026 + aa, sd));
       col = mix(col, min(envCol(R, 0.2) * (mf0 + (1.0 - mf0) * fres) * 1.1, vec3(1.0)), bezel);
       float halo = smoothstep(0.0024, 0.0030, sd) * (1.0 - smoothstep(0.0030, 0.0058, sd));
-      col += scol * halo * (0.45 + 1.5 * uBeatP);
+      col += scol * halo * (0.45 + 1.5 * mix(uBeatP, uLung * 1.5, uBrOn));
+      // con la guía, la luz del pecho crece al coger aire y se recoge al soltarlo
+      col += scol * exp(-max(sd - 0.003, 0.0) / (0.004 + 0.020 * uLung)) * 0.42 * uLung * uBrOn * smoothstep(0.0026, 0.0040, sd) * shell;
+    }
+    if (uV3 > 0.5) {
+      float gz = smoothstep(1.150, 1.180, vRest.z) * (1.0 - smoothstep(1.435, 1.470, vRest.z)) * step(0.03, vRest.y), gx = abs(vRest.x);
+      col *= 1.0 - 0.70 * (1.0 - smoothstep(0.0006, 0.0013, gx)) * gz;
+      col += envCol(R, 0.2) * 0.14 * smoothstep(0.0012, 0.0018, gx) * (1.0 - smoothstep(0.0018, 0.0030, gx)) * gz;
     }
     float line = smoothstep(0.0009, 0.0015, F) * (1.0 - smoothstep(0.0030, 0.0038, F)) * vF.z;
-    col += mix(uZone, uHrCol, 0.5 * step(1.0, uBpm)) * uGlow * line * (1.0 + 0.9 * uBeatP);   // los filos laten con tu pulso
+    col += mix(uZone, uHrCol, 0.5 * step(1.0, uBpm)) * uGlow * line * (1.0 + 0.9 * mix(uBeatP, uLung * 1.3, uBrOn));   // los filos laten con tu pulso
   } else if (m == 1) {                            // casco y coleta: la misma perla que la carcasa
     // la abertura del visor se recorta aquí, por píxel (F < 0 = hueco; el vidrio va 3,5 mm por dentro): canto nítido,
     // con su bisel en sombra y el mismo filo de luz que las juntas del cuerpo
     float Fh = vF.x;
     if (Fh < 0.0) discard;
     vec3 alb = mix(vec3(0.80, 0.79, 0.80), vec3(0.72, 0.76, 0.84), fres * 0.8);
+    if (uV3 > 0.5) alb = mix(vec3(0.82, 0.81, 0.80), vec3(0.93, 0.76, 0.79), fres * 0.7);      // modelo nuevo: nácar que vira a rosa en el borde
     float so = mix(0.30, 1.0, ao);
     col = min(envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, RSHELL) * (0.05 + 0.95 * fres) * so * 1.2 + envCol(R, 0.45) * 0.10 * so, vec3(1.08));
     if (uCine > 0.001) col = mix(col, pearlCine(N, V, R, alb, nv, fres, ao, 1.0), uCine);
@@ -241,6 +268,46 @@ void main() {
     col *= 1.0 - 0.72 * bev * bev;
     float hl = smoothstep(0.0012 - aw, 0.0012 + aw, Fh) * (1.0 - smoothstep(0.0026 - aw, 0.0026 + aw, Fh)) * vF.z;
     col += mix(uZone, uHrCol, 0.5 * step(1.0, uBpm)) * uGlow * hl * 0.8 * (1.0 + 0.9 * uBeatP);
+  } else if (m == 5) {                            // (modelo nuevo) piel de cobre pulido: cuello, hombros, brazos, cintura, rodillas
+    vec3 f0 = vec3(0.86, 0.47, 0.31); float so = mix(0.22, 1.0, ao);
+    vec3 fr = f0 + (1.0 - f0) * fres;
+    // (el reflejo se lleva a medias hacia blanco: con la sala en verde o azul el cobre seguía pareciendo cobre, no bronce sucio)
+    vec3 e1 = envCol(R, 0.40), e2 = envCol(R, 0.9), e3 = envCol(N, 1.0);
+    e1 = mix(e1, vec3(dot(e1, LW)), 0.55); e2 = mix(e2, vec3(dot(e2, LW)), 0.55); e3 = mix(e3, vec3(dot(e3, LW)), 0.55);
+    col = e1 * fr * so * 1.20 + e2 * f0 * 0.34 * so + e3 * f0 * 0.26 * ao;
+    col += uCine * (uKeyCol * f0 * (keyWrap(N) * 0.22 + keySpec(N, V, 26.0) * 0.30 + softbox(R, 0.40) * 0.50) * vSh
+      + uZone * kick(N, nv) * 0.6 + mix(uZone, vec3(1.0), 0.55) * backRim(R, nv) * uStage * 0.7) * so;
+    col += mix(uZone, vec3(1.0), 0.60) * uSun * f0 * (sunWrap(N) * 0.34 + sunSpec(R, 26.0) * 0.55) * so * vSh2;
+    col += uZone * uIgnite * 0.10 * (0.7 + 0.5 * uBeatP) * so;
+    col = min(col, vec3(1.0));
+  } else if (m == 6) {                            // (modelo nuevo) pantalla del pecho: tu pulso en grande y, debajo, la respiración
+    vec2 q = vec2(vUvM.x * 2.0 - 1.0, vUvM.y * 2.0 - 1.0), pm = q * vec2(0.058, 0.034);     // pm en metros
+    float on = step(1.0, uBpm); vec3 scol = mix(uZone, uHrCol, on);
+    vec3 glass = envCol(R, 0.35) * (0.02 + 0.22 * fres) + envCol(R, 0.6) * 0.010;
+    float dg = 0.0;
+    if (on > 0.5) {
+      int b = int(uBpm + 0.5); int c2 = b / 100, c1 = (b / 10) % 10, c0 = b % 10;
+      float st = 0.45, x0 = c2 > 0 ? -st : -st * 0.5; vec2 sz = vec2(0.30, 0.50); float yc = 0.27;
+      if (c2 > 0) dg += seg7((q - vec2(x0, yc)) / sz, c2);
+      dg += seg7((q - vec2(x0 + (c2 > 0 ? st : 0.0), yc)) / sz, c1);
+      dg += seg7((q - vec2(x0 + (c2 > 0 ? 2.0 * st : st), yc)) / sz, c0);
+    }
+    // abajo: sin guía, la línea de tu latido (o una onda lenta si no hay pulso); con la guía, la barra de respiración
+    float u = fract(q.x * 0.75 - uHrPh);
+    float yy = mix(0.14 * sin((q.x * 2.0 - uBreath) * 3.14159), ecg(u) * 0.46, on);
+    float d = abs(q.y - (-0.62 + yy));
+    float hd = 0.40 + 0.60 * smoothstep(0.0, 1.0, fract(q.x * 0.375 - uHrPh * 0.5 + 0.5));
+    float ln = (1.0 - smoothstep(0.05, 0.10, d)) * hd * (1.0 - smoothstep(0.78, 0.90, abs(q.x)));
+    vec2 bq = vec2(pm.x - clamp(pm.x, -0.038, 0.038), pm.y + 0.0200); float bd = length(bq) - 0.0056;
+    float pill = 1.0 - smoothstep(-0.0008, 0.0008, bd);
+    float fillX = -0.0445 + 0.089 * uLung;
+    float bar = pill * (0.13 + 0.87 * (1.0 - smoothstep(fillX - 0.0015, fillX + 0.0015, pm.x)));
+    col = glass + scol * (dg * (1.5 + 1.4 * uBeatP) + mix(ln, bar, uBrOn) * 1.8 + 0.05 * uLung * uBrOn);
+  } else if (m == 7 || m == 8) {                  // (modelo nuevo) zapatilla: mediasuela de espuma · suela de goma
+    vec3 alb = m == 7 ? vec3(0.60, 0.59, 0.58) : vec3(0.030, 0.031, 0.034);
+    col = envCol(N, 1.0) * alb * (0.26 + 0.74 * ao) + envCol(R, 0.8) * 0.02 * ao;
+    col += uCine * uKeyCol * alb * keyWrap(N) * vSh * 0.70 * (0.30 + 0.70 * ao);
+    col += mix(uZone, vec3(1.0), 0.60) * uSun * alb * sunWrap(N) * 0.80 * (0.30 + 0.70 * ao) * vSh2;
   } else if (m == 3) {                            // coletero: metal champán
     vec3 f0 = vec3(0.92, 0.70, 0.52);
     col = min(envCol(R, 0.2) * (f0 + (1.0 - f0) * fres) * 1.1, vec3(1.0));
@@ -259,16 +326,38 @@ void main() {
     float gap = 1.0 - hs * (1.0 - smoothstep(0.05, 0.09, ax));
     float ends = 1.0 - smoothstep(mix(0.40 - 0.05 * uEffort, 0.36, hs), mix(0.56 - 0.07 * uEffort, 0.43, hs), ax);
     float ln = (1.0 - smoothstep(0.010 + 0.006 * hs, 0.026 + 0.010 * hs, abs(p.y - yl))) * ends * gap;
-    scr += ln * (0.50 + 0.22 * sin(uTime * 1.3) + 0.45 * hs) * quiet * (1.0 - uBlink * (1.0 - hs));
+    scr += ln * (0.50 + 0.22 * sin(uTime * 1.3) + 0.45 * hs) * quiet * (1.0 - uBlink * (1.0 - hs)) * (1.0 - uV3);
+    // (modelo nuevo) OJOS de almendra llenos de luz, algo rasgados, sin iris ni pupila (elegidos por Nacho el 6 dic): parpadean,
+    // contenta se arquean en media luna y con el esfuerzo se entornan; rubor y, en silencio, una sonrisa pequeña.
+    // Medidas en los «píxeles» del boceto (512 × 320 sobre la máscara).
+    vec3 eyeC = vec3(0.0);
+    if (uV3 > 0.5) {
+      vec2 P = vec2(p.x * 256.0, (p.y - EYE_Y) * 160.0) / 1.12;
+      vec2 e = vec2(abs(P.x) - 74.0, P.y);
+      float ca = 0.9872, sa = 0.1593;
+      vec2 rr = vec2(e.x * ca + e.y * sa, -e.x * sa + e.y * ca);
+      float uu = clamp(rr.x / 46.0, -1.0, 1.0), k1 = 1.0 - uu * uu, k8 = pow(max(k1, 0.0), 0.8);
+      float opn = (1.0 - uBlink) * (1.0 - 0.08 * uEffort * (1.0 - hs));
+      float top = mix(2.2 * k8, 21.0 * k8, opn), bot = mix(-1.2 * k1, mix(-10.0 * k1, 21.0 * k8 - 7.5, hs), opn);
+      float ins = clamp(min(top - rr.y, rr.y - bot) / 1.5, 0.0, 1.0) * step(abs(rr.x), 46.0);
+      float eye = ins * (0.62 + 0.38 * clamp((rr.y + 10.0) / 31.0, 0.0, 1.0));
+      eye = max(eye, max(seg(e, vec2(40.0, 6.0), vec2(54.0, 10.0), 2.6), seg(e, vec2(54.0, 10.0), vec2(66.0, 20.0), 2.2)) * 0.9);     // pestaña
+      float show = (1.0 - uDigitK) * (1.0 - uSpdK);
+      float bl = exp(-((e.x - 12.0) * (e.x - 12.0)) / 1156.0 - ((P.y + 50.0) * (P.y + 50.0)) / 169.0);
+      float mx = clamp(P.x / 15.0, -1.0, 1.0);
+      float mouth = (1.0 - smoothstep(1.6, 3.2, abs(P.y - (-64.0 - 6.0 * (1.0 - mx * mx))))) * step(abs(P.x), 15.0) * (1.0 - uTalk);
+      eyeC = (vec3(1.0, 0.97, 0.92) * (eye * 1.45 + mouth * 1.1) + vec3(1.0, 0.42, 0.52) * bl * 0.34) * show;
+    }
     // hablando: ondas de voz (barras simétricas, más altas en el centro, que siguen el volumen real)
-    float x = p.x / 0.60;
+    float cyb = mix(cy, EYE_Y - 0.41, uV3), kb = mix(1.0, 2.4, uV3);      // modelo nuevo: la voz sale por la boca, más pequeña
+    float x = p.x / mix(0.60, 0.22, uV3);
     if (abs(x) < 1.0) {
-      float n = 25.0, t = (x * 0.5 + 0.5) * n, fi = floor(t), cxb = abs(fract(t) - 0.5);
+      float n = mix(25.0, 13.0, uV3), t = (x * 0.5 + 0.5) * n, fi = floor(t), cxb = abs(fract(t) - 0.5);
       float c = fi / (n - 1.0) * 2.0 - 1.0;
       float env = exp(-c * c * 2.4);
       float osc = 0.5 + 0.5 * sin(uTime * (10.0 + 4.0 * sin(fi * 1.7)) + fi * 2.1);
       float h = 0.022 + uLevel * env * (0.30 + 0.70 * osc) * 0.52;
-      float bar = (1.0 - smoothstep(0.22, 0.32, cxb)) * (1.0 - smoothstep(h, h + 0.022, abs(p.y - cy)));
+      float bar = (1.0 - smoothstep(0.22, 0.32, cxb)) * (1.0 - smoothstep(h, h + 0.022, abs(p.y - cyb) * kb));
       scr += bar * uTalk * (1.0 - uDigitK);
     }
     // cuenta atrás: 3 · 2 · 1 en grande
@@ -284,7 +373,7 @@ void main() {
       sp = max(sp, seg7(vec2((q.x - x1 - 0.36) / gw, q.y), int(uSpd.z + 0.5)));
       scr = mix(scr, sp, uSpdK);
     }
-    col = glass + mix(uVozCol, uZone, 0.30) * scr * 2.6;
+    col = glass + mix(uVozCol, uZone, 0.30) * scr * 2.6 + eyeC;
   }
   gl_FragColor = vec4(col, 1.0);
   OUTPUT_CHUNK
@@ -297,7 +386,7 @@ void main() {
 const SMEAR_VERT = /* glsl */ `
 #include <common>
 #include <skinning_pars_vertex>
-uniform vec3 uBackW; uniform float uLen, uTime;
+uniform vec3 uBackW; uniform float uLen, uTime, uWav;
 varying float vA;
 float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -312,7 +401,7 @@ void main() {
   vec3 N = normalize(mat3(modelMatrix) * objectNormal);
   float facing = smoothstep(0.05, 0.75, dot(N, uBackW));
   // franjas a lo alto del cuerpo (en reposo: x a lo ancho, z arriba), finas y gruesas, que respiran
-  float n = vn(vec2(position.z * 13.0 + uTime * 0.8, position.x * 4.0)) * 0.72 + vn(vec2(position.z * 31.0 - uTime * 1.3, position.x * 9.0 + 7.0)) * 0.28;
+  float n = vn(vec2(position.z * 13.0 + uTime * 0.8, position.x * 4.0 * uWav)) * 0.72 + vn(vec2(position.z * 31.0 - uTime * 1.3, position.x * 9.0 * uWav + 7.0)) * 0.28;
   // cada vértice se va atrás una fracción distinta del largo: los que se quedan cerca brillan y los que llegan lejos son
   // ya transparentes; la malla entre unos y otros dibuja el degradado (denso junto al cuerpo, nada en la punta)
   float nn = 0.06 + 0.94 * smoothstep(0.12, 0.88, n);
@@ -333,14 +422,16 @@ void main() {
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const sstep = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-export async function createBody(ctx, { base, ENV, U }) {
+export async function createBody(ctx, { base, ENV, U, model = 5 }) {
   const { THREE } = ctx;
-  const r = await fetch(base + 'lucia5.bin');
-  if (!r.ok) throw new Error('lucia: no se pudo cargar lucia5.bin');
+  // model 6 = la Lucía nueva (v3): piezas de nácar de verdad sobre piel de cobre (lucia6.bin, mismo esqueleto y clips)
+  const FILE = model === 6 ? 'lucia6.bin' : 'lucia5.bin';
+  const r = await fetch(base + FILE);
+  if (!r.ok) throw new Error('lucia: no se pudo cargar ' + FILE);
   const buf = await r.arrayBuffer();
   const dv = new DataView(buf); const hl = dv.getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl)));
-  const off = 4 + hl, n = head.count, st = head.stride;
+  const off = 4 + hl, n = head.count, st = head.stride, V3 = head.model === 6;
   const oct = head.nrm === 'oct24';      // normal octaédrica de 12 + 12 bits (lucia5.bin); antes, 8 bits por eje
   const pos = new Float32Array(n * 3), nor = oct ? new Float32Array(n * 3) : new Int8Array(n * 3), si = new Uint16Array(n * 4), sw = new Uint8Array(n * 4), aF = new Float32Array(n * 4), aU = new Float32Array(n * 3);
   const d = new DataView(buf, off, n * st);
@@ -423,7 +514,7 @@ export async function createBody(ctx, { base, ENV, U }) {
         let sgn = 0; { const R = ring(0.5, 1), v = v0 + 8 * NR, o = (v - v0) * 3; sgn = (acc[o] * (pos[v * 3] - R.c[0]) + acc[o + 1] * (pos[v * 3 + 1] - R.c[1]) + acc[o + 2] * (pos[v * 3 + 2] - R.c[2])) < 0 ? -1 : 1; }
         for (let j = 0; j < vs.length; j++) { const o = j * 3, l = Math.hypot(acc[o], acc[o + 1], acc[o + 2]); if (l > 1e-12) { const v = v0 + j; nor[v * 3] = sgn * acc[o] / l; nor[v * 3 + 1] = sgn * acc[o + 1] / l; nor[v * 3 + 2] = sgn * acc[o + 2] / l; } }
       }
-    } else console.warn('lucia: la coleta no tiene la forma esperada', vs.length);
+    } else if (!V3) console.warn('lucia: la coleta no tiene la forma esperada', vs.length);
   }
 
   // esqueleto
@@ -441,6 +532,18 @@ export async function createBody(ctx, { base, ENV, U }) {
   head.bones.forEach((b, i) => { (b.parent >= 0 ? bones[b.parent] : rig).add(bones[i]); });
   rig.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(bones);
+  // modelo nuevo: manos un poco más pequeñas y dedos sueltos, casi rectos (la pose viene en la cabecera, hueso a hueso, como giro sobre el reposo)
+  const FQ = [];
+  if (V3) {
+    for (const sd of ['l', 'r']) bones[byName['hand_' + sd]]?.scale.setScalar(head.handScale || 0.90);
+    for (const [nm, d] of Object.entries(head.fingers || {})) { const i = byName[nm]; if (i == null) continue; 
+      // la cabecera trae la mano casi recta del boceto; corriendo queda mejor algo más recogida (como quien lleva algo frágil): mismo eje, más ángulo
+      const kf = (nm.startsWith('thumb') ? 1.3 : 1) * (globalThis.__LUCIA_DEDOS ?? 2.6), dq = new THREE.Quaternion(d[0], d[1], d[2], d[3]).normalize();
+      const sn = Math.hypot(dq.x, dq.y, dq.z), an = 2 * Math.atan2(sn, dq.w) * kf;
+      if (sn > 1e-6) dq.set(dq.x / sn * Math.sin(an / 2), dq.y / sn * Math.sin(an / 2), dq.z / sn * Math.sin(an / 2), Math.cos(an / 2));
+      FQ.push({ i, side: nm.endsWith('_l') ? 1 : -1, q: bones[i].quaternion.clone().multiply(dq) });
+    }
+  }
   // v26 · sombra propia: a qué cápsula pertenece cada vértice (por su hueso de más peso, subiendo por el esqueleto)
   const NCAP = 10, CAPOF = { calf_l: 0, calf_r: 1, thigh_l: 2, thigh_r: 3, Head: 5, upperarm_l: 6, upperarm_r: 7, lowerarm_l: 8, lowerarm_r: 9 };
   {
@@ -449,7 +552,7 @@ export async function createBody(ctx, { base, ENV, U }) {
     for (let i = 0; i < n; i++) { let bk = 0; for (let k = 1; k < 4; k++) if (sw[i * 4 + k] > sw[i * 4 + bk]) bk = k; aCap[i] = capB[si[i * 4 + bk]]; }
     g.setAttribute('aCap', new THREE.BufferAttribute(aCap, 1));
   }
-  Object.assign(U, { uSelf: { value: 1 }, uMat: { value: 1 }, uSB: { value: new THREE.Vector3(0.80, 1.6, 1.9) }, uCapR: { value: new Float32Array(NCAP) },
+  Object.assign(U, { uV3: { value: V3 ? 1 : 0 }, uSelf: { value: 1 }, uMat: { value: 1 }, uSB: { value: new THREE.Vector3(0.80, 1.6, 1.9) }, uCapR: { value: new Float32Array(NCAP) },
     uCapA: { value: Array.from({ length: NCAP }, () => new THREE.Vector3()) }, uCapB: { value: Array.from({ length: NCAP }, () => new THREE.Vector3(0, 1, 0)) } });
   const mesh = new THREE.SkinnedMesh(g, new THREE.ShaderMaterial({
     uniforms: Object.assign(U, { uKit: { value: new THREE.Vector3(head.kit?.zTop || 0, head.kit?.zHem || 0, head.kit ? 1 : 0) } }), vertexShader: VERT, side: THREE.DoubleSide,
@@ -461,7 +564,7 @@ export async function createBody(ctx, { base, ENV, U }) {
   mesh.add(rig);
   mesh.bind(skeleton, new THREE.Matrix4());
   // estela de movimiento: la misma malla y el mismo esqueleto, una pasada más en luz (solo cuando se ve: de lado y corriendo)
-  const SMU = { uBackW: { value: new THREE.Vector3(0, 0, -1) }, uLen: { value: 0 }, uK: { value: 0 }, uTime: U.uTime, uZone: U.uZone };
+  const SMU = { uBackW: { value: new THREE.Vector3(0, 0, -1) }, uLen: { value: 0 }, uK: { value: 0 }, uTime: U.uTime, uZone: U.uZone, uWav: { value: globalThis.__LUCIA_SMEARX ?? (V3 ? 0 : 1) } };   // modelo 6: franjas rectas (las onduladas le arrugaban las piezas)
   const ghost = new THREE.SkinnedMesh(g, new THREE.ShaderMaterial({
     uniforms: SMU, vertexShader: SMEAR_VERT, fragmentShader: SMEAR_FRAG.replace('OUTPUT_CHUNK', ctx.shaders.OUTPUT),
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8,
@@ -608,8 +711,9 @@ export async function createBody(ctx, { base, ENV, U }) {
     const f0 = mix(14, 86 - 3 * u, run), fA = mix(9, 10 + 9 * u, run), f2 = mix(0, 3, run);
     const abd = mix(9, 8 + 2 * u, run), yaw0 = mix(3, 5 - u, run), yawA = mix(2, 3, run);   // poca mano hacia dentro: el marcador del pecho no se tapa
     // al caminar la mano va suelta (los dedos de la pose de reposo); al correr, el puño flojo del clip
-    const open = o.k * Math.max(1 - run, (o.lift || 0) * (o.liftOpen ?? 1));
-    if (open > 0.01) { const M = clips.idle.mean; for (const i of FINGERS) { tq.set(M[i * 4], M[i * 4 + 1], M[i * 4 + 2], M[i * 4 + 3]); bones[i].quaternion.slerp(tq, open); } }
+    const open = o.k * Math.max(1 - run, (o.lift || 0) * (o.liftOpen ?? 1), V3 ? 0.85 : 0);      // modelo nuevo: mano suelta también al correr (el puño emborronaba los dedos)
+    if (FQ.length) { for (const f of FQ) bones[f.i].quaternion.slerp(f.q, o.k * (1 - (f.side > 0 ? o.gl || 0 : o.gr || 0))); }
+    else if (open > 0.01) { const M = clips.idle.mean; for (const i of FINGERS) { tq.set(M[i * 4], M[i * 4 + 1], M[i * 4 + 2], M[i * 4 + 3]); bones[i].quaternion.slerp(tq, open); } }
     for (const a of ARMS) {
       const L = o.lift || 0, D = o.drop || 0, C = o.cheer ? o.cheer.w : 0;
       const g = (a.side > 0 ? o.gl || 0 : o.gr || 0) * (1 - L), sw = (1 - 0.9 * Math.max(g, o.calm || 0)) * (1 - L);
@@ -679,6 +783,15 @@ export async function createBody(ctx, { base, ENV, U }) {
     // POSTURA DE CORREDORA (v25, `__LUCIA_FINO = 0` vuelve a la de antes): ver posture()
     const FINO = clamp(globalThis.__LUCIA_FINO ?? 1, 0, 1), kf = FINO * (wJog + wSpr);
     bones[iPel].position.set(PV[0], PV[1], PV[2] - 0.028 * w * sstep(8.0, 12.0, v) * (1 - FINO));
+    // (modelo nuevo) DE PIE: el clip de reposo abre mucho las piernas y separa los brazos con los puños cerrados (de culturista);
+    // se cierran unos grados las piernas (los pies siguen planos), los brazos caen más cerca y la mano va suelta
+    if (V3 && wIdle > 0.001) {
+      const I = Object.assign({ add: 7, arm: 7, up: 0.012 }, globalThis.__LUCIA_IDLE || {}), k = wIdle;
+      turn('thigh_l', YA, I.add * k); turn('thigh_r', YA, -I.add * k); turn('foot_l', YA, -I.add * k); turn('foot_r', YA, I.add * k);
+      turn('upperarm_l', YA, I.arm * k); turn('upperarm_r', YA, -I.arm * k);
+      bones[iPel].position.z += I.up * k;
+      for (const f of FQ) bones[f.i].quaternion.slerp(f.q, k);
+    }
     // postura de cinta: las carreras de la biblioteca van muy echadas hacia delante (de videojuego); aquí se endereza
     // el tronco y la cabeza vuelve a mirar al frente. s.upright = cuánto (1 = del todo)
     const back = (1 - FINO) * (s.upright ?? 1) * (15 * wJog + 5 * wSpr);          // en el tramo rápido se echa algo más adelante
@@ -703,7 +816,7 @@ export async function createBody(ctx, { base, ENV, U }) {
       if (s.drop > 0.01) { fingers('l', 31, s.drop); fingers('r', 31, s.drop); }
       if (cw > 0.001) {      // el cuerpo acompaña: saca pecho, suben los hombros, puños cerrados, un punto de balanceo
         turn('spine_03', XA, -0.5 * ch.arch); turn('spine_02', XA, -0.3 * ch.arch); turn('spine_01', XA, -0.2 * ch.arch); turn('spine_02', YA, ch.sway);
-        fingers('l', 0, cw); fingers('r', 0, cw);
+        fingers('l', ch.fl || 0, cw); fingers('r', ch.fr || 0, cw);      // dedos: 0 = puño; bits = dedos estirados (31 = mano abierta)
       }
       if (lf > 0.001) { turn('spine_03', XA, -6 * lf); turn('spine_02', XA, -3 * lf); turn('clavicle_l', YA, -7 * lf); turn('clavicle_r', YA, 7 * lf); }
     } else {
@@ -714,9 +827,13 @@ export async function createBody(ctx, { base, ENV, U }) {
     if (s.raise > 0.001) { turn('upperarm_r', XA, -52 * s.raise); turn('upperarm_r', YA, 34 * s.raise); turn('lowerarm_r', XA, -30 * s.raise); }
     // tu avatar: con el esfuerzo (tus pulsaciones) respira más hondo y más rápido, sube los hombros y carga la cabeza
     const ef = s.effort || 0;
-    if (ef > 0.001 || w < 0.99) {
-      const br = Math.sin((s.breath || 0) * Math.PI * 2), k = 0.8 + 3.6 * ef;
-      turn('spine_03', XA, -k * (0.5 + 0.5 * br)); turn('clavicle_l', YA, -k * 0.9 * (0.5 + 0.5 * br)); turn('clavicle_r', YA, k * 0.9 * (0.5 + 0.5 * br));
+    const gd = s.guide || 0;
+    if (ef > 0.001 || w < 0.99 || gd > 0.001) {
+      // con la guía de respiración manda su ciclo (s.lung 0..1) y el pecho se abre más, para que se lea corriendo
+      const br0 = 0.5 + 0.5 * Math.sin((s.breath || 0) * Math.PI * 2), br = br0 + ((s.lung || 0) - br0) * gd;
+      const k = (0.8 + 3.6 * ef) * (1 - gd) + (3.6 + 2.4 * ef) * gd;
+      turn('spine_03', XA, -k * br); turn('clavicle_l', YA, -k * 0.9 * br); turn('clavicle_r', YA, k * 0.9 * br);
+      if (gd > 0.001) turn('spine_02', XA, -0.35 * k * br * gd);
       turn('neck_01', XA, 5 * ef * ef); turn('spine_02', XA, 3 * ef * ef);
     }
     // en pausa, con la cinta ya parada: en jarras (los puños a la cintura y los codos fuera), como quien recupera
@@ -1021,7 +1138,8 @@ export async function createBody(ctx, { base, ENV, U }) {
     mesh.updateMatrixWorld(true);
     for (const g of SEG) { g.pa.setFromMatrixPosition(g.a.matrixWorld); g.pb.setFromMatrixPosition(g.b.matrixWorld); if (g.head) { g.pa.y += 0.10; g.pb.y += 0.10; } }
     for (let i = 0; i < NCAP; i++) { U.uCapA.value[i].copy(SEG[i].pa); U.uCapB.value[i].copy(SEG[i].pb); U.uCapR.value[i] = SEG[i].r; }      // las mismas, para la sombra propia
-    U.uSelf.value = clamp(globalThis.__LUCIA_SELF ?? 1, 0, 1); U.uMat.value = clamp(globalThis.__LUCIA_MAT ?? 1, 0, 1); { const sb = globalThis.__LUCIA_SB; if (sb) U.uSB.value.set(sb[0], sb[1], sb[2]); }
+    U.uSelf.value = clamp(globalThis.__LUCIA_SELF ?? (V3 ? 0.5 : 1), 0, 1) * (1 - 0.4 * Math.min(1, U.uSun?.value || 0));   // modelo 6: sombra propia a la mitad (el brazal se quedaba gris al ir atrás)
+    U.uMat.value = clamp(globalThis.__LUCIA_MAT ?? 1, 0, 1); { const sb = globalThis.__LUCIA_SB; if (sb) U.uSB.value.set(sb[0], sb[1], sb[2]); }
     return SEG;
   }
   return { mesh, update, feetIn, segments, smear, head, clips, bones, byName, dbg, get runK() { return runK; } };

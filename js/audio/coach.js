@@ -1060,6 +1060,16 @@ const AMRAP_TTS = {
   amrapRecord: '¡Récord! Más rondas que nunca en esta AMRAP.',
 };
 
+/* Guía de respiración (js/training/breath.js): el patrón del tramo, en pasos. Frases fijas grabadas (sin la grabación,
+   la voz calla; en pantalla sale igual) y su texto para la voz del sistema. `say('breath', { id })`. */
+const BREATH_CLIPS = { b33: 'breath33_1', b32: 'breath32_1', b22: 'breath22_1', b21: 'breath21_1' };
+const BREATH_TTS = {
+  b33: 'Respira suave: tres pasos cogiendo aire, tres soltando.',
+  b32: 'Respira al ritmo: coge aire en tres pasos y suéltalo en dos.',
+  b22: 'Ritmo fuerte: dos pasos cogiendo aire, dos soltando.',
+  b21: 'A tope: coge aire en dos pasos y suéltalo en uno.',
+};
+
 /** Consejos con cifra de `say('advise', { cue, speed })`: grupo de la portadora, seguido de la velocidad. */
 const ADVISE_GROUPS = {
   hrdown: 'hrsugdown', hrup: 'hrsugup', racedown: 'racesugdown', raceup: 'racesugup', wslow: 'wslow', wfast: 'wfast',
@@ -1517,6 +1527,11 @@ export function createCoach(workout, settings = {}) {
         if (!avail.has(id)) return Promise.resolve();
         return go(packItem(kind, [id], kind === 'amrapApp' ? 2 : 3, { replace: kind === 'amrapApp' }));
       }
+      case 'breath': {
+        const id = BREATH_CLIPS[v.id];
+        if (!id || !avail.has(id)) return Promise.resolve();
+        return go(packItem('breath', [id], 2, { replace: true }));
+      }
       case 'adjust': {
         // "Once coma seis." confirma el ajuste
         const s = speedOf(v.speed);
@@ -1591,6 +1606,11 @@ export function createCoach(workout, settings = {}) {
       case 'amrapRecord': {
         const text = kind === 'amrapEnd' && v.result ? `¡Tiempo! ${v.result}.` : AMRAP_TTS[kind];
         return go({ kind, priority: kind === 'amrapApp' ? 2 : 3, text, clips: null, voice: 'tts', segIndex: segIdxAt(lastT ?? 0), replace: kind === 'amrapApp' });
+      }
+      case 'breath': {
+        const text = BREATH_TTS[v.id];
+        if (!text) return Promise.resolve();
+        return go({ kind: 'breath', priority: 2, text, clips: null, voice: 'tts', segIndex: segIdxAt(lastT ?? 0), replace: true });
       }
       case 'hrAdjust': // voz del sistema: solo la velocidad, como «adjust»
       case 'adjust':

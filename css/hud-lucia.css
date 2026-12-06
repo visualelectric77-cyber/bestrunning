@@ -87,6 +87,10 @@
 .lx-nums small { font-size: 10.5px; font-weight: 700; letter-spacing: 1.3px; color: rgba(255, 255, 255, .6); }
 .lx-nums b { font-size: 15px; font-weight: 800; }
 .lx-hr em { font-style: normal; font-size: 10.5px; font-weight: 800; color: #0b0c0e; padding: 2px 5px 1px; border-radius: 4px; align-self: center; }
+/* guía de respiración: el patrón, fijo a la derecha de la fila de datos (quien respira es Lucía; aquí solo la cifra) */
+.lx-br { margin-left: auto; }
+.lx-br b { color: var(--zc); letter-spacing: .5px; }
+.lx-data[data-br="1"] .lx-hr small[data-k="hrObj"] { display: none; }
 .lx-np { display: flex; align-items: center; gap: 2px; margin-top: 7px; padding: 0 10px; font-size: 11.5px; font-weight: 600; color: rgba(255, 255, 255, .78); white-space: nowrap; overflow: hidden; }
 .lx-np i { width: 2.4px; background: var(--zc); border-radius: 1px; height: 7px; }
 .lx-np i:nth-child(2) { height: 11px; } .lx-np i:nth-child(3) { height: 5px; }

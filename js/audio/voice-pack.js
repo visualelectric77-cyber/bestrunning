@@ -73,6 +73,11 @@ const GROUPS = {
   amrapapp: ['Si cambias la cinta, cámbiala también en la app: así cuentan tus metros.'],
   amrapend: ['¡Tiempo! Se acabó la AMRAP. Mira tus rondas en la pantalla.'],
   amraprecord: ['¡Récord! Más rondas que nunca en esta AMRAP.'],
+  // Guía de respiración (js/training/breath.js): el patrón del tramo, en pasos cogiendo aire · soltándolo
+  breath33: ['Respira suave: tres pasos cogiendo aire, tres soltando.'],
+  breath32: ['Respira al ritmo: coge aire en tres pasos y suéltalo en dos.'],
+  breath22: ['Ritmo fuerte: dos pasos cogiendo aire, dos soltando.'],
+  breath21: ['A tope: coge aire en dos pasos y suéltalo en uno.'],
   // Lo que antes solo salía escrito (no da tiempo a leerlo corriendo): día cargado, el tramo que viene cambiado por
   // tu pulso (antes del pre-aviso, que ya dice la velocidad), consejo en modo «solo aviso» y pulso perdido
   hrday: ['Hoy tu pulso va más alto de lo normal. Si no te encuentras bien, baja el ritmo.'],

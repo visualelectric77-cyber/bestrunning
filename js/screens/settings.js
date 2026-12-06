@@ -879,8 +879,20 @@ function rrHtml() {
     'Corre por calles reales con Look Around de Apple Maps: eliges origen y destino y las imágenes avanzan con tu velocidad. Aún no va con la cinta: la velocidad se marca con un deslizador', on)}
     ${on ? `<div class="list__row st-row"><button type="button" class="btn btn--secondary btn--block" data-st="realroute">${icon('route', 18)}<span>Abrir Ruta real</span></button></div>` : ''}`;
 }
+/* Guía de respiración (beta): localStorage 'ritmup.breath' = 'on' (contrato con ../screens/player.js, que lo lee al
+   empezar la clase; la lógica está en ../training/breath.js). */
+const LAB_BREATH_KEY = 'ritmup.breath';
+const labBreathOn = () => safe(() => localStorage.getItem(LAB_BREATH_KEY) === 'on', false);
+/* Lucía nueva (beta): localStorage 'ritmup.lucia.modelo' = '6' (contrato con ../player/scene3d/themes/lucia.js, que
+   carga el modelo nuevo, y con ../screens/player.js, que lleva la clase al mundo de Lucía). Apagado: sin clave. */
+const LAB_LUCIA_KEY = 'ritmup.lucia.modelo';
+const labLuciaOn = () => safe(() => localStorage.getItem(LAB_LUCIA_KEY) === '6', false);
 function labHtml() {
-  return group('Laboratorio', `${rrHtml()}${toggleRow('st-lab-costa', 'Costa nuevo (beta)',
+  return group('Laboratorio', `${rrHtml()}${toggleRow('st-lab-lucia', 'Lucía nueva (beta)',
+    'Actívalo y empieza una clase: Lucía corre frente a ti con su cuerpo nuevo de cobre, en una sala con focos de verdad y un suelo que la refleja; en el pecho lleva tu pulso. La primera vez tarda unos segundos en cargar', labLuciaOn())}
+    ${toggleRow('st-lab-breath', 'Guía de respiración (beta)',
+    'Actívalo y empieza una clase: la coach te dice cómo respirar en cada tramo, acompasado con tus pasos (por ejemplo, coge aire en tres pasos y suéltalo en dos), y un punto late a ese ritmo en la pantalla. El reloj no mide la respiración: es una guía de técnica, no una pauta médica', labBreathOn())}
+    ${toggleRow('st-lab-costa', 'Costa nuevo (beta)',
     'Actívalo y empieza una clase: corres por un paseo marítimo a la hora dorada, con el sol saliendo por el mar, palmeras, gente paseando y corriendo, bicis y coches. La primera vez tarda unos segundos en cargar', labCostaOn())}
     ${toggleRow('st-lab-box', 'Box de CrossFit (beta)',
     'Actívalo y empieza una clase AMRAP (en Clases › AMRAP): corres por una nave de CrossFit al amanecer, con un pórtico que cruzas al acabar cada ronda, y un marcador grande arriba con tu velocidad, la ronda, los metros que quedan y el tope', labBoxOn())}
@@ -2904,6 +2916,12 @@ const PAGES = {
       } else if (id === 'st-lab-head') {
         haptic('selection');
         safe(() => localStorage.setItem(LAB_HEAD_KEY, v ? 'on' : 'off'));
+      } else if (id === 'st-lab-lucia') {
+        haptic('selection');
+        safe(() => { if (v) localStorage.setItem(LAB_LUCIA_KEY, '6'); else localStorage.removeItem(LAB_LUCIA_KEY); });
+      } else if (id === 'st-lab-breath') {
+        haptic('selection');
+        safe(() => { if (v) localStorage.setItem(LAB_BREATH_KEY, 'on'); else localStorage.removeItem(LAB_BREATH_KEY); });
       } else if (id === 'st-lab-costa') {
         haptic('selection');
         safe(() => { if (v) localStorage.setItem(LAB_COSTA_KEY, 'on'); else localStorage.removeItem(LAB_COSTA_KEY); });
