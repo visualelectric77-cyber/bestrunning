@@ -484,6 +484,17 @@ export async function createTheme(ctx) {
     grua: { anim(u, o) { camK([0.66, 3.3, 0.65, 1.50, 42], [0.36, 6.8, 3.3, 1.25, 38], u, o); } },            // de ras de la cinta, sube y se abre
     heroe: { anim(u, o) { camK([0.84, 3.3, 0.55, 1.52, 42], [0.58, 3.1, 0.72, 1.56, 42], u, o); } },          // contrapicado de tres cuartos, rodeándola
     cenital: { anim(u, o) { camK([-0.22, 3.3, 4.3, 1.55, 38], [0.16, 3.1, 4.0, 1.60, 38], u, o); } },         // desde arriba: la banda pasando bajo sus pies
+    // PLANOS DE ESPALDA Y DESDE ABAJO (v31; Nacho: «me gustan todos… mételos todos, todo muy espectacular»). Por detrás no
+    // hay sala: queda ella a contraluz sobre el halo. [x, y, z] de la cámara de principio a fin, punto al que mira y focal;
+    // cada vez salen por el lado contrario (x cambia de signo con `shot.sg`). Encuadres medidos: más allá de |x| ≈ 2 por
+    // detrás un panel de la sala tapa el cuadro, y de frente y desde abajo la consola la tapa a ella.
+    espalda: { anim(u, o) { camP([0.25, 1.5, -3.9], [-0.15, 1.45, -3.0], [0, 1.3, 0], 36, u, o); } },               // de espalda, entera, acercándose
+    espaldaBaja: { anim(u, o) { camP([0.55, 0.32, -2.9], [-0.5, 0.42, -2.5], [0, 1.25, 0], 42, u, o); } },         // contrapicado por detrás
+    tresEspalda: { anim(u, o) { camP([-1.75, 0.48, -2.55], [-1.2, 0.62, -3.0], [0, 1.2, 0], 40, u, o); } },        // tres cuartos de espalda, bajo: se ven las estelas
+    gruaEspalda: { anim(u, o) { camP([0, 1.7, -3.8], [0.3, 4.1, -2.9], [0, 1.2, 0.4], 38, u, o); } },              // grúa por detrás: sube hasta verla desde arriba
+    suelo: { anim(u, o) { camP([2.9, 0.2, 1.0], [2.5, 0.22, -0.5], [0, 1.15, 0], 40, u, o); } },                   // de lado a ras de suelo
+    pisada: { anim(u, o) { camP([0.5, 0.5, -2.6], [-0.4, 0.5, -2.5], [0, 0.45, 0.3], 38, u, o); } },               // las piernas y la pisada desde atrás
+    hombro: { anim(u, o) { camP([-0.95, 1.72, -2.5], [-0.6, 1.8, -2.2], [0.05, 1.45, 0.5], 40, u, o); } },               // busto por detrás, sobre el hombro
     // PLANOS DE CINE (cámara en movimiento, no corte): `anim(u, out)` con u = 0..1 a lo largo del plano. Van por claves
     // [t, θ, R, altura, altura a la que mira, focal] alrededor de ella (θ = 0: de frente). La sala solo está hecha para
     // verse desde delante (por detrás no hay hojas y el contraluz es un cartel que mira a la cámara): la cámara NUNCA pasa
@@ -527,8 +538,13 @@ export async function createTheme(ctx) {
     const m = (i) => a[i] + (b[i] - a[i]) * u, th = m(0) * shot.sg, R = m(1);
     o.p.set(Math.sin(th) * R, m(2), Math.cos(th) * R); o.l.set(0, m(3), 0); o.fov = m(4); o.sk = 0;
   };
+  const camP = (a, b, l, fov, u, o) => {
+    const e = u * u * (3 - 2 * u), m = (i) => a[i] + (b[i] - a[i]) * 0.5 * (u + e);
+    o.p.set(m(0) * shot.sg, m(1), m(2)); o.l.set(l[0] * shot.sg, l[1], l[2]); o.fov = fov; o.sk = 0;
+  };
   // la rotación: en tramos tranquilos, una vista distinta cada ~40 s de frontal; con Lucía encendida, perfil o contrapicado
-  const CYC = ['general', 'pies', 'heroe', 'tres', 'grua', 'cenital'], CYC_HOT = ['perfil', 'heroe'], CYC_GATE = ['tres', 'grua', 'general'];
+  const CYC = ['general', 'espalda', 'pies', 'heroe', 'suelo', 'tres', 'espaldaBaja', 'grua', 'hombro', 'cenital', 'tresEspalda', 'pisada', 'gruaEspalda'],
+    CYC_HOT = ['perfil', 'tresEspalda', 'heroe', 'suelo'], CYC_GATE = ['tres', 'grua', 'general', 'gruaEspalda'];
   const cineO = [0, 0, 0, 0, 0, 0];
   // Hermite entre claves (tangentes de Catmull-Rom; en los extremos, 0: sale y llega parada)
   const cine = (K, t) => {
@@ -802,8 +818,8 @@ export async function createTheme(ctx) {
           const S = SHOTS[shot.name], dr = (f.time - (shot.until - shot.hold)) * 0.012 * k;      // una deriva lentísima: el plano no está muerto
           if (S.anim) {
             shotO.sk = 0; S.anim(clamp01((f.time - (shot.until - shot.hold)) / shot.dur), shotO);
-            T.position.copy(shotO.p); T.lookAt.copy(shotO.l); T.fov = shotO.fov; T.shift.set((camB.sx || 0) * shotO.sk, (camB.sy || 0) * shotO.sk);
-          } else { T.position.set(S.p[0] + dr, S.p[1], S.p[2] + dr * 0.6); T.lookAt.set(S.l[0], S.l[1], S.l[2]); T.fov = S.fov; T.shift.set(0, 0); }
+            T.position.copy(shotO.p); T.lookAt.copy(shotO.l); T.fov = shotO.fov; T.shift.set(camB.sx || 0, camB.sy || 0);      // (v31) en horizontal TODOS los planos van desplazados a la izquierda, como el frontal: a la derecha está el marcador
+          } else { T.position.set(S.p[0] + dr, S.p[1], S.p[2] + dr * 0.6); T.lookAt.set(S.l[0], S.l[1], S.l[2]); T.fov = S.fov; T.shift.set(camB.sx || 0, camB.sy || 0); }
         } else if (camB.fov) { T.fov = camB.fov; T.shift.set(camB.sx || 0, camB.sy || 0); }
         if (slope.rise > 0.001) { T.position.y += slope.rise; T.lookAt.y += slope.rise; }      // la cámara sube con ella (su cabeza no entra bajo el marcador)
         if (shot.cut) { shot.cut = false; rig.snap(); }
