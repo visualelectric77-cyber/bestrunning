@@ -41,13 +41,16 @@ export const ZONE_RANK = { walk: 0, cooldown: 0, warmup: 1, jog: 2, run: 3, fast
 
 /** Pools de tramos musicales preferidos por zona (SPEC §11.2). */
 export const ZONE_POOLS = {
-  warmup: ['calm', 'jog'], walk: ['calm'], cooldown: ['calm'],
+  warmup: ['calm', 'jog'], walk: ['calm', 'jog'], cooldown: ['calm', 'jog'],   // (solo «calm» eran 8 pistas: siempre las mismas al acabar)
   jog: ['jog'], run: ['jog', 'run'], fast: ['fast'], sprint: ['sprint'],
 };
 
-/** BPM objetivo [bajo, alto] por zona. Calentamiento sube por escalones; vuelta a la calma baja. */
+/** BPM objetivo [bajo, alto] por zona. Calentamiento sube por escalones; vuelta a la calma baja.
+ *  Las zonas tranquilas no bajan de ~112: por debajo la biblioteca casi no tiene pistas (a 100 BPM valía UNA, que sonaba
+ *  al final de casi todas las clases, y a 110 diez, siempre las mismas al empezar). La calma la pone la pista elegida
+ *  (grupo «calm» primero y menos energía), no un tempo que solo cumplen cuatro canciones. */
 const BPM_RANGES = {
-  warmup: [110, 120], walk: [106, 108], cooldown: [112, 100],
+  warmup: [116, 122], walk: [112, 114], cooldown: [120, 112],
   jog: [124, 126], run: [128, 130], fast: [136, 140], sprint: [172, 174],
 };
 
@@ -494,6 +497,9 @@ export function buildMusicPlan(workout, tracks, { seed, announceLead = 10, prefs
       } else if (zone === 'cooldown' || zone === 'walk') {
         s -= g.meanEnergy * 0.3;
       }
+      // Calentar y volver a la calma son tramos cortos: mejor una pista corta (una larga ocupa memoria y obliga a
+      // decodificar otras a menos calidad) sin que deje de haber dónde elegir
+      if (zone === 'warmup' || zone === 'cooldown' || zone === 'walk') s -= Math.min(1.2, Math.max(0, num(t.duration) - 240) / 150);
       const usable = (g.outro - g.mixIn) / rate;
       s += Math.min(1, usable / Math.max(60, Math.min(needSec, 300))) * 0.6;
       s += (jitter.get(t.id) || 0) * 0.9;
