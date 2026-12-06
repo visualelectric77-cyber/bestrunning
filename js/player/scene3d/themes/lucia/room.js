@@ -6,7 +6,8 @@ const NBL = 17;      // hojas + pantallas laterales que se reflejan en el suelo
 const NSEG = 6;      // segmentos del cuerpo que dan sombra bajo la luz principal
 const NLS = 10;      // cápsulas del cuerpo que dan sombra bajo el FOCO (piernas, tronco, cabeza y brazos)
 const NPIL = 5;      // parejas de pilares entre la cinta y la pared del foco
-const NAIR = Math.max(1, Math.min(16, Math.round(globalThis.__LUCIA_AIRN ?? 10)));      // tramos de niebla por píxel
+const AIRANI = (globalThis.__LUCIA_AIRANI ?? 1) ? 1 : 0;      // v42: cada tramo integra la rejilla A LO LARGO de lo que cruza (filtro anisótropo de la tarjeta): haces limpios sin grano
+const NAIR = Math.max(1, Math.min(16, Math.round(globalThis.__LUCIA_AIRN ?? (AIRANI ? 6 : 10))));      // tramos de niebla por píxel
 const NTAP = Math.max(1, Math.min(4, Math.round(globalThis.__LUCIA_AIRTAP ?? 2)));        // … y lecturas de la rejilla del foco en cada tramo
 
 // ── v40 · EL FOCO DE VERDAD (Nacho, 6 dic: «la luz no está en medio del pasillo de la sala, no es real ni físicamente posible»).
@@ -73,21 +74,27 @@ float boxVis(vec3 P) {                 // la sombra del cuerpo de la cinta sobre
   vec3 a = min(t0, t1), b = max(t0, t1); float tn = max(max(a.x, a.y), max(a.z, 0.0)), tf = min(min(b.x, b.y), b.z);
   return 1.0 - smoothstep(0.0, 0.004, tf - tn);
 }
-uniform sampler2D uBN; uniform vec4 uBNo;      // v41: el grano de la niebla es ruido azul que cambia cada fotograma (grano de cine), no una trama fija
+uniform sampler2D uBN; uniform vec4 uBNo; uniform float uAniW; uniform int uAirN;      // v41: el grano de la niebla es ruido azul que cambia cada fotograma (grano de cine), no una trama fija
 float airlight(vec3 O, vec3 P) {       // luz que el aire manda a la cámara entre O (la cámara) y P (lo que se ve)
   vec3 v = P - O; float T = length(v); vec3 dir = v / T;
   vec3 ol = uLamp - O; float tc = dot(ol, dir), hp = sqrt(max(dot(ol, ol) - tc * tc, 0.0)) + uLampF.y;
-  float ta = atan(-tc / hp), dth = (atan((T - tc) / hp) - ta) / float(NAIR), j = 0.5 + (texture2D(uBN, (gl_FragCoord.xy + uBNo.xy) / 64.0).r - 0.5) * uBNo.z, acc = 0.0;
+  float ta = atan(-tc / hp), dth = (atan((T - tc) / hp) - ta) / float(uAirN), j = 0.5 + (texture2D(uBN, (gl_FragCoord.xy + uBNo.xy) / 64.0).r - 0.5) * uBNo.z, acc = 0.0;
   bool side = max(abs(O.x), abs(P.x)) > 1.5;                           // solo entonces cuentan los pilares
   float A = uLamp.y - O.y, s0 = 0.0, u0 = O.x / max(A, 0.05); vec2 q0 = lampQ(O);
-  for (int i = 0; i < NAIR; i++) {                                     // tramos más cortos donde el rayo pasa cerca del foco
-    float s1 = i == NAIR - 1 ? T : tc + hp * tan(ta + dth * float(i + 1)), u1 = (O.x + dir.x * s1) / max(A - dir.y * s1, 0.05);
+  for (int i = 0; i < NAIR; i++) { if (i >= uAirN) break;              // tramos más cortos donde el rayo pasa cerca del foco (uAirN ≤ NAIR: el modo ligero usa menos)
+    float s1 = i == uAirN - 1 ? T : tc + hp * tan(ta + dth * float(i + 1)), u1 = (O.x + dir.x * s1) / max(A - dir.y * s1, 0.05);
     vec3 lx = O + dir * mix(s0, s1, j) - uLamp; float d = max(length(lx), 1e-3); vec3 ld = lx / d;
     // v41: cada tramo toma la rejilla YA PROMEDIADA sobre lo que el tramo cruza de ella (antes, un punto al azar: grano y trama).
     // De frente el rayo de la cámara va a lo largo de los pinceles (se ven nítidos); de lado los cruza (se funden, como en el aire de verdad).
-    vec2 q1 = lampQ(O + dir * s1); float lodS = max(log2(max(length(q1 - q0) * (384.0 / float(NTAP)), 1.0)) + uBNo.w, 0.0), f = 0.0; q0 = q1;
+    vec2 q1 = lampQ(O + dir * s1), qp = q0; float lodS = max(log2(max(length(q1 - q0) * (384.0 / float(NTAP)), 1.0)) + uBNo.w, 0.0), f = 0.0; q0 = q1;
+    if (AIRANI == 1 && qp.x < 8.0 && q1.x < 8.0) {      // v42: la rejilla, promediada a lo largo del trozo de recta que el tramo cruza en ella (sin azar: sin grano)
+      vec2 qq; float rr, cone = lampCone(ld, qq, rr);
+      if (cone > 0.0) { vec2 dq = (q1 - qp) * 1.25; float ln = max(length(dq), 1e-5);
+        float g = textureGrad(uGobo, (qp + q1) * 0.625 + vec2(0.37, 0.61), dq, vec2(-dq.y, dq.x) / ln * uAniW).r;
+        f = cone * mix(1.0, 0.04 + 3.0 * g, smoothstep(0.03, 0.085, rr)); }
+    } else {
     for (int k = 0; k < NTAP; k++) f += lampField(normalize(O + dir * mix(s0, s1, (float(k) + j) / float(NTAP)) - uLamp), lodS);
-    f /= float(NTAP);
+    f /= float(NTAP); }
     if (f > 0.003) {
       float lit = 1.0;
       if (side) {      // sombra de los pilares en el aire, exacta: qué parte del tramo cae dentro de la cuña de sombra de cada uno
@@ -292,7 +299,7 @@ void main() {
 }`;
 
 export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) {
-  const { THREE } = ctx;
+  const { THREE } = ctx; let lite = 0;
   const [meta, buf, envTex] = await Promise.all([
     fetch(base + 'meta41.json').then((r) => { if (!r.ok) throw new Error('meta.json'); return r.json(); }),
     fetch(base + 'room41.bin').then((r) => { if (!r.ok) throw new Error('room.bin'); return r.arrayBuffer(); }),
@@ -345,7 +352,7 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
       const r = vn(a * 7, v * 7, 7, 1) * vn(a * 17, v * 17, 17, 2) * (0.25 + 1.5 * Math.pow(vn(a * 61, v * 61, 61, 3), 2));      // pinceles gordos, medianos y finos
       const o = (y * W + x) * 4; d[o] = d[o + 1] = d[o + 2] = Math.round(255 * Math.min(1, Math.pow(r, 1.5) * 3.4)); d[o + 3] = 255; }
     const t = new THREE.DataTexture(d, W, H, THREE.RGBAFormat); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.generateMipmaps = true; t.colorSpace = THREE.NoColorSpace; t.needsUpdate = true; return t; })();
+    t.generateMipmaps = true; t.colorSpace = THREE.NoColorSpace; t.anisotropy = Math.min(16, ctx.renderer.capabilities.getMaxAnisotropy()); t.needsUpdate = true; return t; })();
   const bnTex = (() => {      // ruido azul 64 × 64: ruido blanco pasado varias veces por «quita lo grueso y reordena»
     const n = 64, N = n * n, k = [0.12, 0.23, 0.30, 0.23, 0.12], v = new Float32Array(N), t = new Float32Array(N), b = new Float32Array(N), idx = new Uint32Array(N); let sd = 12345;
     for (let i = 0; i < N; i++) v[i] = (sd = (sd * 16807) % 2147483647) / 2147483647;
@@ -360,10 +367,10 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
     for (const cx of [x - h, x + h]) for (const cy of [y - h, y + h]) { const u = cx / (LAMP.y - cy); u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
     return new THREE.Vector4(u0, u1, y - h, x + h); });
   const LMP = { uLamp: { value: LAMP }, uLampAx: { value: LAX }, uLampUp: { value: LUP }, uLampR: { value: LR }, uLampD2: { value: LAMP.distanceToSquared(AIM) }, uLampF: { value: new THREE.Vector2(LAMP.distanceTo(AIM) + 2.5, 2.5) },
-    uAirK: { value: 0 }, uAirT: { value: 0 }, uGobo: { value: gobo }, uPil: { value: pil }, uBN: { value: bnTex }, uBNo: { value: new THREE.Vector4(0, 0, 0.9, -3) },
+    uAirK: { value: 0 }, uAirT: { value: 0 }, uGobo: { value: gobo }, uPil: { value: pil }, uBN: { value: bnTex }, uBNo: { value: new THREE.Vector4(0, 0, 0.9, -3) }, uAniW: { value: 2 / 512 }, uAirN: { value: NAIR },
     uLsA: { value: Array.from({ length: NLS }, () => new THREE.Vector3(0, 0, 1)) }, uLsB: { value: Array.from({ length: NLS }, () => new THREE.Vector3(0, 0, 1)) },
     uLsR: { value: new Float32Array(NLS) }, uLsBox: { value: new THREE.Vector4(1, -1, 1, -1) }, uLsD: { value: 1e6 } };
-  const LGL = LAMPGL.replace(/NPIL/g, String(NPIL)).replace(/NLS/g, String(NLS)).replace(/NAIR/g, String(NAIR)).replace(/NTAP/g, String(NTAP));
+  const LGL = LAMPGL.replace(/NPIL/g, String(NPIL)).replace(/NLS/g, String(NLS)).replace(/NAIR/g, String(NAIR)).replace(/NTAP/g, String(NTAP)).replace(/AIRANI/g, String(AIRANI));
   const U = {
     ...envU,
     uKLit: { value: meta.kLit }, uKEnv: { value: meta.kEnv }, uTilt: { value: new THREE.Vector2(0, 1) }, uCamS: { value: new THREE.Vector3() },
@@ -561,7 +568,7 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
   const mirror = (v, isDir) => { if (!isDir) v.sub(fp); v.addScaledVector(fn, -2 * v.dot(fn)); if (!isDir) v.add(fp); return v; };
   const reflect = (s) => {
     const rn = ctx.renderer, cam = ctx.camera, on = Math.min(1, Math.max(0, globalThis.__LUCIA_REFL ?? 1)), mesh = s.body?.mesh;
-    U.uReflK.value.x = 0; if (!rn || !mesh || on < 0.01) return;
+    U.uReflK.value.x = 0; if (!rn || !mesh || on < 0.01 || lite > 0) return;
     fn.set(0, 0, 1).transformDirection(stage.matrixWorld); fp.set(0, 0, 0).applyMatrix4(stage.matrixWorld);       // el plano del suelo, en el mundo
     cam.updateMatrixWorld(); r1.setFromMatrixPosition(cam.matrixWorld);
     if (r1.clone().sub(fp).dot(fn) < 0.03) return;                                                                 // cámara a ras o por debajo del suelo
@@ -631,7 +638,10 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
       }
       U.uScroll.value = scroll;
       U.uGloss.value = globalThis.__LUCIA_GLOSS ?? 0.012;
-      U.uBNo.value.set(Math.floor(Math.random() * 64), Math.floor(Math.random() * 64), globalThis.__LUCIA_AIRJ ?? 0.9, globalThis.__LUCIA_AIRB ?? -3);
+      U.uBNo.value.set(Math.floor(Math.random() * 64), Math.floor(Math.random() * 64), globalThis.__LUCIA_AIRJ ?? (AIRANI ? 0.0 : 0.9), globalThis.__LUCIA_AIRB ?? -3); U.uAniW.value = (globalThis.__LUCIA_ANIW ?? 2) / 512;
+      // MODO LIGERO (evento 'lite' { level } del motor, apagado de serie; __LUCIA_LITE en el laboratorio): antes de bajar la resolución,
+      // menos niebla y sin reflejo. 1 = 4 tramos y sin reflejo de Lucía en el suelo · 2 = 2 tramos.
+      lite = Math.min(2, Math.max(0, Math.round(globalThis.__LUCIA_LITE ?? s.lite ?? 0))); U.uAirN.value = Math.min(NAIR, [NAIR, 4, 2][lite]);
       for (let i = 0; i < 2; i++) U.uFoot.value[i].set(s.feet[i][0] + s.actor.position.x, s.feet[i][1] + s.actor.position.y, s.feet[i][2], 0);
       // sombra del cuerpo bajo la luz principal: sus segmentos y la dirección de la luz, en los ejes de la sala
       if (s.body?.segments && U.uCine.value > 0.001) {
@@ -661,8 +671,9 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
       HU.uK.value = 0.05 * dim * (1 + U.uBeat.value * (0.15 + 0.35 * Math.max(hot, party)));
       // el tramo que viene: su color entra por el fondo y avanza hacia ti luz a luz; en el cambio, el estallido
       U.uZoneA.value.copy(s.colNow); U.uNext.value.copy(s.colNext); U.uFront.value = s.front; U.uFrontW.value = s.frontW;
-      U.uBurst.value = s.burst; U.uTick.value = s.tick; { const a = (s.slope || 0) * Math.PI / 180; U.uTilt.value.set(Math.sin(a), Math.cos(a)); }
-      HU.uK.value *= 1 + 5 * s.burst + 0.6 * s.tick;
+      const bk = globalThis.__LUCIA_BURST ?? 0.2;      // v42: con la sala y la niebla de la v41 el estallido entero blanqueaba la pantalla ~0,4 s (Nacho, en el iPhone: «el inicio es un poco brusco»): se queda en un pulso de luz
+      U.uBurst.value = s.burst * bk; U.uTick.value = s.tick; { const a = (s.slope || 0) * Math.PI / 180; U.uTilt.value.set(Math.sin(a), Math.cos(a)); }
+      HU.uK.value *= 1 + 5 * s.burst * bk + 0.6 * s.tick;
       reflect(s);
     },
     dispose() { envTex.dispose(); reflRT.dispose(); bnTex.dispose(); gobo.dispose(); },

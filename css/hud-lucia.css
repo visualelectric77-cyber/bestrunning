@@ -90,6 +90,18 @@
 /* guía de respiración: el patrón, fijo a la derecha de la fila de datos (quien respira es Lucía; aquí solo la cifra) */
 .lx-br { margin-left: auto; }
 .lx-br b { color: var(--zc); letter-spacing: .5px; }
+/* … y, con el escenario de Lucía, una marca por paso: altas al coger aire, bajas al soltarlo; se enciende una por pisada */
+.lx-bm { display: none; align-items: flex-end; gap: 2.5px; height: 16px; }
+.lx-br[data-bm="1"] .lx-bm { display: inline-flex; }
+.lx-br[data-bm="1"] b { display: none; }
+.lx-bm i { display: block; width: 7px; height: 16px; border-radius: 2px; background: #fff; opacity: .2; }
+.lx-bm i.o { height: 8px; }
+.lx-bm i.g { margin-left: 4px; }
+.lx-bm i.on { background: var(--zc); opacity: .72; }
+.lx-bm i.on.now { opacity: 1; animation: lx-bm .32s ease-out; }
+@keyframes lx-bm { from { filter: brightness(2); } to { filter: none; } }
+@media (max-width: 439px) and (orientation: portrait) { .lx-br[data-bm="1"] small { display: none; } }      /* en los iPhone estrechos la fila va justa: solo las marcas */
+@media (prefers-reduced-motion: reduce) { .lx-bm i.on.now { animation: none; } }
 .lx-data[data-br="1"] .lx-hr small[data-k="hrObj"] { display: none; }
 .lx-np { display: flex; align-items: center; gap: 2px; margin-top: 7px; padding: 0 10px; font-size: 11.5px; font-weight: 600; color: rgba(255, 255, 255, .78); white-space: nowrap; overflow: hidden; }
 .lx-np i { width: 2.4px; background: var(--zc); border-radius: 1px; height: 7px; }

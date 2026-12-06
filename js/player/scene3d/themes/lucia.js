@@ -9,6 +9,7 @@ import { createBody } from './lucia/body.js';
 import { createRoom } from './lucia/room.js';
 import { worldUrl } from './kit/world.js';
 import { LOGO } from '../../../ui/intro-logo.js';
+import { breathBeat } from '../../hud-lucia.js';
 
 export const meta = {
   id: 'lucia',
@@ -225,7 +226,7 @@ export async function createTheme(ctx) {
   const KEY0 = new THREE.Vector3(0.80, 0.735, 0.655);
   const charU = {
     ...envU,
-    uGlow: { value: 1.5 }, uTime: { value: 0 }, uLevel: { value: 0 }, uBpm: { value: 0 }, uHrPh: { value: 0 }, uBeatP: { value: 0 }, uEffort: { value: 0 }, uBreath: { value: 0 }, uLung: { value: 0 }, uBrOn: { value: 0 },
+    uGlow: { value: 1.5 }, uTime: { value: 0 }, uLevel: { value: 0 }, uBpm: { value: 0 }, uHrPh: { value: 0 }, uBeatP: { value: 0 }, uEffort: { value: 0 }, uBreath: { value: 0 }, uLung: { value: 0 }, uBrOn: { value: 0 }, uBrN: { value: new THREE.Vector3(0, 0, 0) },
     uHrCol: { value: new THREE.Color('#30D158') }, uTalk: { value: 0 }, uDigit: { value: 3 }, uDigitK: { value: 0 }, uBlink: { value: 0 },
     uBars: { value: new Float32Array(BARS) }, uVozCol: { value: new THREE.Color(0.85, 0.95, 1.0) }, uLook: { value: new THREE.Vector2() }, uSmile: { value: 0 },
     uIgnite: { value: 0 }, uSpd: { value: new THREE.Vector3(-1, 0, 0) }, uSpdK: { value: 0 },
@@ -378,7 +379,7 @@ export async function createTheme(ctx) {
   // ── estado vivo
   const P = {};
   const out = new Float32Array(NB * 16);
-  let v = 0, phase = 0.1, portrait = true, hudVersion = -1, started = false;
+  let v = 0, phase = 0.1, portrait = true, hudVersion = -1, started = false, lite = 0;
   let talk = 0, talkT = 0, voice = null, voiceT0 = 0, level = 0, nodPh = 0;
   let cd = 0, cdN = 3, cdHold = 0, gateFlash = 0, blinkT = 4.4, lookX = 0;
   let gKind = 'talk', gW = 0, gPh = 0, gNum = 0;
@@ -387,7 +388,7 @@ export async function createTheme(ctx) {
   const HRC = ['#64D2FF', '#64D2FF', '#30D158', '#FFD60A', '#FF9F0A', '#FF375F'].map((h) => new THREE.Color(h));
   // guía de respiración (evento 'breath' { id, in, out, per }): tantos pasos cogiendo aire · tantos soltándolo. Con la guía
   // encendida Lucía respira a ESE ritmo (pecho, hombros, barra de su pantalla y la luz del pecho); sin ella, con tu pulso.
-  const brg = { on: false, w: 0, in: 3, out: 3, per: 2.2, u: 0, lung: 0 };
+  const brg = { on: false, w: 0, in: 3, out: 3, per: 2.2, u: 0, lung: 0, steps: 0, s0: 0, key: '', beat: '' };
   const hr = { bpm: 0, target: 0, zone: 0, max: 0, ph: 0, effort: 0, breath: 0, st: '', stT: 0, was: '', wasT: 0, react: 99 };
   // gestos sin voz, solo cuando significan algo: tu pulso lleva un rato fuera de zona (o acaba de volver), respirar hondo
   // en la vuelta a la calma y celebrar al acabar. La voz manda siempre: si la coach habla, su gesto pasa por delante.
@@ -558,7 +559,7 @@ export async function createTheme(ctx) {
     [-1.9, -0.15, 6.4, 1.6, 1.25, 38],
     [-0.9, -0.66, 3.2, 0.50, 1.55, 42],
     [0.0, -0.30, 3.6, 0.95, 1.50, 36],
-    [0.7, 0, 4.05, 1.445, 1.445, 29.5],      // el frontal de casa (se rellena con el encuadre real)
+    [1.5, 0, 4.05, 1.445, 1.445, 29.5],      // el frontal de casa (se rellena con el encuadre real). v42: aterriza en 1,5 s y no en 0,7 (con el tótem y el foco cruzando el cuadro, el giro era un latigazo)
   ];
   const FINAL = [      // [u, θ, R, altura, mira a, focal]
     [0, 0, 4.05, 1.445, 1.445, 29.5],        // sale del frontal de casa (ídem)
@@ -632,7 +633,7 @@ export async function createTheme(ctx) {
         if (cad.k < 0.01) cad.v = 0;
         else if (cad.v > 0) { P.cad += (cad.v - P.cad) * cad.k; P.T = 120 / P.cad; }
       }
-      phase = (phase + (v > 0.2 ? dt / P.T : 0)) % 1;
+      phase = (phase + (v > 0.2 ? dt / P.T : 0)) % 1; brg.steps += v > 0.2 ? 2 * dt / P.T : 0;      // v42: pasos que lleva dados (uno cada media zancada)
       { // cuesta: la pendiente del tramo (el reproductor la lleva en workout.segments[i].incline, en %)
         const lab = globalThis.__LUCIA_INCL, live = f.status === 'running' || f.status === 'paused';
         const tg = clamp(lab != null ? Number(lab) || 0 : live ? Number(ctx.workout?.segments?.[f.segIndex]?.incline) || 0 : 0, 0, 15);
@@ -648,7 +649,7 @@ export async function createTheme(ctx) {
       { // reposo: antes de empezar y en pausa
         const resting = f.status === 'ready' || f.status === 'paused' || (!!f.paused && f.status !== 'finished');
         if (rest.was === true && !resting && f.status === 'running') {      // despierta
-          gateFlash = 1; post.pulse(0.07, 1.5);
+          gateFlash = 0.6; post.pulse(0.05, 1.5);      // v42: medio estallido (la luz ya ha subido durante la cuenta atrás)
           if (intro.on) {      // empieza la clase: el vuelo de entrada aterriza (si no vio la cuenta atrás, entra ya en la recta final)
             if (intro.go == null || Math.abs(f.time - intro.go) > 0.6) intro.go = f.time;
             intro.on = false; if (shot.name === 'entrada') shot.until = intro.go + INTRO[INTRO.length - 1][0] + 0.02;
@@ -664,7 +665,7 @@ export async function createTheme(ctx) {
         intro.tau = intro.go != null ? f.time - intro.go : -3;
         rest.ready = f.status === 'ready';
         rest.was = resting;
-        rest.k = damp(rest.k, resting ? 1 : 0, resting ? 1.5 : 7, dt);
+        rest.k = damp(rest.k, resting ? 1 : 0, resting ? 1.5 : 3.2, dt);      // v42: despierta en ~0,6 s (antes 0,25: con la sala nueva era un fogonazo)
         const lab = globalThis.__LUCIA_REST;
         rest.pose = damp(rest.pose, lab != null ? Number(lab) || 0 : (f.status === 'paused' || f.paused) && f.status !== 'finished' && v < 0.5 ? 1 : 0, 3.2, dt);
         rest.party = Math.max(0, rest.party - dt / 9);
@@ -797,7 +798,15 @@ export async function createTheme(ctx) {
         if (lab !== undefined) { if (lab && lab.per > 0) { brg.on = true; brg.in = lab.in; brg.out = lab.out; brg.per = lab.per; } else brg.on = false; }
         const go = brg.on && f.status === 'running' && !f.paused && v > 1.5;
         brg.w = damp(brg.w, go ? 1 : 0, go ? 2.2 : 3.5, dt);
-        brg.u = (brg.u + dt / Math.max(0.6, brg.per)) % 1;
+        // v42 · POR PASOS (Nacho, en el iPhone: «no entiendo muy bien cómo funciona la barra de respiración del pecho»): el ciclo ya
+        // no va por reloj sino con las pisadas de Lucía (que lleva tu cadencia): `in` pasos cogiendo aire y `out` soltándolo, una
+        // marca por pisada. __LUCIA_BRSTEPS = 0 vuelve a la barra continua de antes.
+        const n = brg.in + brg.out, byStep = (globalThis.__LUCIA_BRSTEPS ?? 1) && !f.reducedMotion, k = brg.in + ':' + brg.out;
+        if (k !== brg.key) { brg.key = k; brg.s0 = Math.ceil(brg.steps); }      // patrón nuevo: empieza a contar en la pisada siguiente
+        const sc = (((brg.steps - brg.s0) % n) + n) % n;
+        if (byStep) brg.u = sc / n; else brg.u = (brg.u + dt / Math.max(0.6, brg.per)) % 1;
+        charU.uBrN.value.set(byStep ? brg.in : 0, brg.out, sc);
+        { const si = Math.floor(sc), bk = k + ':' + si; if (go && byStep && bk !== brg.beat) { brg.beat = bk; try { breathBeat.step?.(si, brg.in, brg.out); } catch { /* el marcador no puede parar la escena */ } } }      // la misma marca, en el marcador (hud-lucia.js)
         const sp = brg.in / Math.max(1, brg.in + brg.out), e = (x) => x * x * (3 - 2 * x);
         brg.lung = brg.u < sp ? e(brg.u / sp) : 1 - e((brg.u - sp) / (1 - sp));
         charU.uLung.value = f.reducedMotion ? 0.5 : brg.lung; charU.uBrOn.value = brg.w;
@@ -883,7 +892,7 @@ export async function createTheme(ctx) {
         front = 31 - 30.5 * pr;                                   // del fondo (31 m) hasta ti (0,5 m) justo en el cambio
       } else front = 99;
       // entrada: durante el 3-2-1 el frente de luz viene del fondo del pasillo y llega a ella en el «¡Ya!»
-      const chg = intro.on && intro.go != null ? clamp01((intro.tau + 3) / 3) : 0;
+      const chg = (intro.on || shot.name === 'entrada') && intro.go != null ? clamp01((intro.tau + 3) / 3) : 0;      // v42: sigue valiendo mientras el vuelo aterriza (si no, la sala parpadeaba a oscuras justo en el «¡Ya!»)
       if (chg > 0) { colNext.copy(colNow); front = 31 - 30.5 * chg; }
       tick = Math.max(0, tick - dt * 2.2);
       if (cheer.w > 0.2) tick = Math.max(tick, cheer.pump || 0);      // celebración: la sala late con cada golpe de puño
@@ -898,7 +907,7 @@ export async function createTheme(ctx) {
       { // luz de cine: la principal baja con la sala en reposo y sube un punto en el estallido de cada cambio de tramo
         const lab = globalThis.__LUCIA_CINE, kk = globalThis.__LUCIA_KEY ?? 1;
         envU.uCine.value = lab != null ? Number(lab) || 0 : 1;
-        envU.uKeyCol.value.copy(KEY0).multiplyScalar(kk * (1 - 0.55 * rest.k) * (1 + 0.25 * burst));
+        envU.uKeyCol.value.copy(KEY0).multiplyScalar(kk * (1 - rest.k * (0.55 - 0.42 * chg * chg)) * (1 + 0.25 * burst));
         const lk = globalThis.__LUCIA_LOOK2; if (lk) { envU.uFill.value = lk.fill ?? 0.20; envU.uRim.value = lk.rim ?? 2.4; }
         post.set({ vignette: 0.32 + 0.10 * envU.uCine.value });
         envU.uSun.value = clamp(globalThis.__LUCIA_SOL ?? 1, 0, 1.5) * envU.uStage.value * envU.uCine.value;   // v36: el foco del fondo es la luz de la sala (Nacho, 6 dic: «foco fijo de luz de sala… sombra y luz coherente»); __LUCIA_SOL = 0 = como antes
@@ -909,8 +918,8 @@ export async function createTheme(ctx) {
         const sp = clamp((v - 6.5) / 8.5, 0, 1), on = clamp(globalThis.__LUCIA_SMEAR ?? (MODEL === 6 ? 0.6 : 1), 0, 2) * envU.uStage.value;   // modelo 6: más fina, y nada con la cámara por detrás (le tapaba la espalda)
         body.smear(on * sd * (0.20 + 0.40 * sp) * (v > 6 ? 1 : 0), 0.30 + 1.0 * sp);
       }
-      room?.update(f, { slope: slope.deg, v, phase, P, feet: body.feetIn(invActor), gateFlash, actor, colNow, colNext, front, frontW: 3.2, burst, tick: f.reducedMotion ? 0 : tick, body,
-        dim: 1 - rest.k * (0.70 - (f.reducedMotion ? 0 : 0.09 * Math.sin(f.time * 1.35)) - 0.30 * chg * chg), party: f.reducedMotion ? 0 : Math.min(1, rest.party * 3) });
+      room?.update(f, { lite, slope: slope.deg, v, phase, P, feet: body.feetIn(invActor), gateFlash, actor, colNow, colNext, front, frontW: 3.2, burst, tick: f.reducedMotion ? 0 : tick, body,
+        dim: 1 - rest.k * (0.70 - (f.reducedMotion ? 0 : 0.09 * Math.sin(f.time * 1.35) * (1 - chg)) - 0.56 * chg * chg), party: f.reducedMotion ? 0 : Math.min(1, rest.party * 3) });
     },
     event(type, data) {
       if (type === 'countdown') { cdN = clamp(Math.round(data?.n ?? 3), 1, 3); cdHold = 1.15; tick = 1; intro.cdn = cdN; }   // cada número, un pulso de luz
@@ -956,6 +965,7 @@ export async function createTheme(ctx) {
       }
       else if (type === 'head') { headFn = typeof data?.pose === 'function' ? data.pose : null; }
       else if (type === 'shots') { shot.on = !!data?.on; }
+      else if (type === 'lite') { lite = clamp(Math.round(Number(data?.level) || 0), 0, 2); }      // modo ligero (lo pide el motor si el móvil no llega): menos niebla y sin reflejo, antes que menos resolución
       else if (type === 'shot') { askShot(String(data?.name || ''), Number(data?.hold) || 6, !!data?.now); }
       else if (type === 'cadence') { cad.spm = Number(data?.spm) || 0; cad.at = inst._time; }
       else if (type === 'seek') { cheer.t = 99; spd.t = 9; voice = null; cdHold = 0; auto.t = 9; lift.t = 9; lift.next = 10; colInit = false; colHold = 0; front = 99; }

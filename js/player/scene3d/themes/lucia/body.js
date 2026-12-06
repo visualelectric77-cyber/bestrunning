@@ -56,6 +56,20 @@ void main() {
 const FRAG = /* glsl */ `
 precision highp float;
 uniform float uGlow, uTime, uTalk, uDigit, uDigitK, uBlink, uLevel, uBpm, uHrPh, uBeatP, uEffort, uBreath, uLung, uBrOn, uV3;
+uniform vec3 uBrN;      // v42 · respiración POR PASOS: (pasos cogiendo aire, pasos soltándolo, en qué paso del ciclo va: 0..in+out, con decimales)
+// Una marca por paso: las de coger aire, altas, a la izquierda; las de soltarlo, bajas, a la derecha. Se enciende una por pisada
+// y al cambiar de fase se apagan las de la otra. p: metros desde el centro de la franja · W, H: media anchura y media altura.
+float brMarks(vec2 p, float W, float H) {
+  float n = uBrN.x + uBrN.y, gap = 0.8, w = 2.0 * W / (n + gap), si = floor(uBrN.z), fr = uBrN.z - si, acc = 0.0, aa = fwidth(p.x) * 1.2 + 1e-5;
+  bool inh = si < uBrN.x;
+  for (int i = 0; i < 12; i++) { float fi = float(i); if (fi >= n) break;
+    bool isOut = fi >= uBrN.x; float hh = isOut ? H * 0.50 : H, r = min(w * 0.18, hh * 0.5);
+    vec2 c = vec2(-W + w * (fi + 0.5 + (isOut ? gap : 0.0)), -H + hh), dd = abs(p - c) - (vec2(w * 0.37, hh) - r);
+    float sd = length(max(dd, 0.0)) + min(max(dd.x, dd.y), 0.0) - r, shape = 1.0 - smoothstep(-aa, aa, sd);
+    float lit = (isOut != inh && fi <= si) ? 1.0 : 0.0, now = fi == si ? 1.0 : 0.0;
+    acc += shape * (0.13 + lit * (0.62 + now * (0.38 + 0.9 * exp(-fr * 5.0)))); }
+  return acc;
+}
 uniform vec3 uHrCol;
 uniform float uBars[${BARS}];
 uniform vec3 uVozCol;
@@ -227,6 +241,7 @@ void main() {
       float pill = 1.0 - smoothstep(-0.02, 0.02, bd);
       float fillX = -0.845 + 1.69 * uLung;
       float bar = pill * (0.14 + 0.86 * (1.0 - smoothstep(fillX - 0.03, fillX + 0.03, q.x)));
+      if (uBrN.x > 0.5) bar = brMarks(vec2(q.x * 0.072, (q.y + 0.56) * 0.050), 0.060, 0.0095);
       scr += mix(ln, bar, uBrOn);
       if (on > 0.5) {
         int b = int(uBpm + 0.5); int c2 = b / 100, c1 = (b / 10) % 10, c0 = b % 10;
@@ -302,6 +317,7 @@ void main() {
     float pill = 1.0 - smoothstep(-0.0008, 0.0008, bd);
     float fillX = -0.0445 + 0.089 * uLung;
     float bar = pill * (0.13 + 0.87 * (1.0 - smoothstep(fillX - 0.0015, fillX + 0.0015, pm.x)));
+    if (uBrN.x > 0.5) bar = brMarks(vec2(pm.x, pm.y + 0.0190), 0.046, 0.0090);
     col = glass + scol * (dg * (1.5 + 1.4 * uBeatP) + mix(ln, bar, uBrOn) * 1.8 + 0.05 * uLung * uBrOn);
   } else if (m == 7 || m == 8) {                  // (modelo nuevo) zapatilla: mediasuela de espuma · suela de goma
     vec3 alb = m == 7 ? vec3(0.60, 0.59, 0.58) : vec3(0.030, 0.031, 0.034);

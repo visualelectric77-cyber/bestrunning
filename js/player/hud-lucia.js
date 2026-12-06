@@ -71,8 +71,13 @@ const TOP = `
     </div>
   </div>`;
 const DATA = `
-  <div class="lx-nums"><span><small>DIST.</small><b class="num" data-k="km"></b><small>km</small></span><span><small>KCAL</small><b class="num" data-k="kcal"></b></span><span class="lx-hr"><small>PULSO</small><b class="num" data-k="pulse"></b><em data-k="pz" hidden></em><small data-k="hrObj"></small></span><span class="lx-br" data-k="brBox" hidden><small>RESPIRA</small><b class="num" data-k="breath"></b></span></div>
+  <div class="lx-nums"><span><small>DIST.</small><b class="num" data-k="km"></b><small>km</small></span><span><small>KCAL</small><b class="num" data-k="kcal"></b></span><span class="lx-hr"><small>PULSO</small><b class="num" data-k="pulse"></b><em data-k="pz" hidden></em><small data-k="hrObj"></small></span><span class="lx-br" data-k="brBox" hidden><small>RESPIRA</small><i class="lx-bm" data-k="brMarks"></i><b class="num" data-k="breath"></b></span></div>
   <div class="lx-np" data-k="npBox" hidden><i></i><i></i><i></i><span data-k="np"></span></div>`;
+
+/** Respiración POR PASOS: el escenario de Lucía (scene3d/themes/lucia.js) llama a `breathBeat.step(i, cogiendo, soltando)` en
+ *  cada pisada (i = paso del ciclo, 0…cogiendo+soltando−1) y el marcador enciende una marca por paso: altas al coger aire,
+ *  bajas al soltarlo. Mientras nadie llama (otro escenario, «reducir movimiento»), se queda la cifra «3 · 2». */
+export const breathBeat = { step: null };
 
 /** Monta el marcador dentro de `root` (el contenedor del HUD de la pantalla de clase). */
 export function mountLuciaHud(root) {
@@ -107,10 +112,20 @@ export function mountLuciaHud(root) {
       css('beat', top, '--beat', bpm ? `${(60 / bpm).toFixed(2)}s` : '1s');
     }
     const br = !!m.breath;
-    if (last.brOn !== br) { last.brOn = br; el.brBox.hidden = !br; data.setAttribute('data-br', br ? '1' : '0'); }
+    if (last.brOn !== br) { last.brOn = br; el.brBox.hidden = !br; data.setAttribute('data-br', br ? '1' : '0'); if (!br) { bmKey = ''; el.brBox.removeAttribute('data-bm'); } }
     if (br) text('breath', m.breath);
     const np = !!m.np;
     if (last.npOn !== np) { last.npOn = np; el.npBox.hidden = !np; }
   }
-  return { update, destroy() { top.remove(); data.remove(); }, el: top, dataEl: data };
+  // marcas de respiración: una por paso; las pinta el escenario en cada pisada (unas 3 por segundo, no en cada fotograma)
+  let bmKey = '';
+  const beat = (i, nin, nout) => {
+    if (!last.brOn || !(nin > 0) || !(nout > 0)) return;
+    const key = nin + ':' + nout, cls = (k) => (k >= nin ? 'o' : '') + (k === nin ? ' g' : '');
+    if (key !== bmKey) { bmKey = key; el.brMarks.innerHTML = Array.from({ length: nin + nout }, (_, k) => `<i class="${cls(k)}"></i>`).join(''); el.brBox.setAttribute('data-bm', '1'); }
+    const inh = i < nin, ks = el.brMarks.children;
+    for (let k = 0; k < ks.length; k++) { const c = cls(k) + ((k >= nin) !== inh && k <= i ? ' on' : '') + (k === i ? ' now' : ''); if (ks[k].className !== c) ks[k].className = c; }
+  };
+  breathBeat.step = beat;
+  return { update, destroy() { if (breathBeat.step === beat) breathBeat.step = null; top.remove(); data.remove(); }, el: top, dataEl: data };
 }
