@@ -1,7 +1,10 @@
 // BestRunning · escena 3D · postproceso SOBRIO (SPEC §15.1, §15.3). Escena en HDR lineal (half float, sin MSAA: ver
 // QUALITY en scene3d.js) → bloom pequeño SOLO de lo emisivo (umbral ≥ 0,85, intensidad ≤ 0,6, radio pequeño, a
 // resolución reducida) → pase final: saturación, viñeta sutil, tone mapping ACES/AgX (exposición ≤ 1,0), sRGB y
-// tramado de 1/255 contra las bandas de los degradados oscuros.
+// tramado de 1/255 contra las bandas de los degradados oscuros. Opcional (`fxaa`, lo pide cada escenario): suavizado de
+// bordes FXAA dentro de ese mismo pase final, para siluetas claras sobre fondo oscuro (el motor pinta como mucho a DPR 2
+// y sin MSAA; en un iPhone de DPR 3 los bordes de un personaje se ven en escalera). No es un desenfoque: solo actúa
+// donde hay un borde con contraste.
 // PROHIBIDO aquí (§15.2, §15.3): máscaras o desenfoques por zonas (nada de recortar el fondo detrás del HUD),
 // destellos de pantalla, aberración cromática, rayos, líneas de warp. Los límites se imponen al fijar los parámetros:
 // ningún escenario puede saltárselos.
@@ -14,16 +17,16 @@ import { clamp } from './util.js';
 /** Límites duros de la dirección de arte (§15.1). */
 export const POST_LIMITS = Object.freeze({
   exposure: [0.35, 1.0], bloomStrength: [0, 0.6], bloomThreshold: [0.85, 4], bloomRadius: [0, 0.45],
-  vignette: [0, 0.45], saturation: [0, 1.15], pulse: 0.1,
+  vignette: [0, 0.45], saturation: [0, 1.15], fxaa: [0, 1], pulse: 0.1,
 });
 
 export const POST_DEFAULTS = Object.freeze({
   toneMapping: 'aces', exposure: 0.9, bloomStrength: 0.32, bloomThreshold: 0.9, bloomRadius: 0.18, vignette: 0.22,
-  saturation: 1,
+  saturation: 1, fxaa: 0,
 });
 
 const TM_KEYS = ['aces', 'agx', 'neutral'];
-const NUM_KEYS = ['exposure', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'vignette', 'saturation'];
+const NUM_KEYS = ['exposure', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'vignette', 'saturation', 'fxaa'];
 
 /** Copia en `dst` los ajustes válidos de `o`, siempre dentro de POST_LIMITS. Devuelve dst. */
 export function sanitizePost(dst, o) {
@@ -44,18 +47,45 @@ const FINAL = {
     uSat: { value: 1 },
     uAspect: { value: 1 },
     uSeed: { value: 0 },
+    uAA: { value: 0 },
+    uTexel: { value: null },   // 1 / (ancho, alto) del búfer en píxeles reales (lo pone createPost)
   },
   vertexShader: /* glsl */ `
 varying vec2 vUv;
 void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
 uniform sampler2D tDiffuse;
-uniform float uVig, uSat, uAspect, uSeed;
+uniform float uVig, uSat, uAspect, uSeed, uAA;
+uniform vec2 uTexel;
 varying vec2 vUv;
+const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
+// FXAA (variante corta de T. Lottes) sobre HDR lineal: las muestras se comprimen con un Reinhard reversible para que un
+// brillo fuerte no se coma el borde ni deje puntos, se mezclan ahí y se devuelven a lineal. Sin borde, sale el píxel tal cual.
+vec3 fxTm(vec2 uv) { vec3 c = clamp(texture2D(tDiffuse, uv).rgb, 0.0, 64.0); return c / (1.0 + dot(c, LUM)); }
+float fxL(vec3 c) { return sqrt(dot(c, LUM)); }
+vec3 fxaa(vec2 uv) {
+  vec3 m = fxTm(uv);
+  vec3 nw = fxTm(uv + vec2(-1.0, -1.0) * uTexel), ne = fxTm(uv + vec2(1.0, -1.0) * uTexel);
+  vec3 sw = fxTm(uv + vec2(-1.0, 1.0) * uTexel), se = fxTm(uv + vec2(1.0, 1.0) * uTexel);
+  float lM = fxL(m), lNW = fxL(nw), lNE = fxL(ne), lSW = fxL(sw), lSE = fxL(se);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+  float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  vec3 res = m;
+  if (lMax - lMin > max(0.04, lMax * 0.125)) {
+    vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+    float red = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+    dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + red), -8.0, 8.0) * uTexel;
+    vec3 a = 0.5 * (fxTm(uv + dir * (1.0 / 3.0 - 0.5)) + fxTm(uv + dir * (2.0 / 3.0 - 0.5)));
+    vec3 b = a * 0.5 + 0.25 * (fxTm(uv - dir * 0.5) + fxTm(uv + dir * 0.5));
+    float lB = fxL(b);
+    res = (lB < lMin || lB > lMax) ? a : b;
+  }
+  return res / max(1.0 - dot(res, LUM), 0.015);
+}
 float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void main() {
-  vec3 col = clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 64.0);
-  float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  vec3 col = uAA > 0.5 ? fxaa(vUv) : clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 64.0);
+  float l = dot(col, LUM);
   col = max(mix(vec3(l), col, uSat), 0.0);
   // viñeta sutil y redonda respecto al lado corto (no es una máscara: es la caída óptica de una lente)
   vec2 q = (vUv - 0.5) * vec2(max(uAspect, 1.0), max(1.0 / uAspect, 1.0)) * 2.0;
@@ -102,6 +132,7 @@ export function createPost(THREE, renderer, scene, camera) {
       hp.needsUpdate = true;
     } catch { /* opcional */ }
     final = new ShaderPass(FINAL);
+    final.uniforms.uTexel.value = new THREE.Vector2(1, 1);
     // último pase a pantalla sin intercambio: el segundo búfer del composer nunca llega a reservarse en la GPU
     final.needsSwap = false;
     composer.addPass(rp);
@@ -176,6 +207,8 @@ export function createPost(THREE, renderer, scene, camera) {
       u.uAspect.value = w / Math.max(1, h);
       seed = (seed + 17.17) % 1000;
       u.uSeed.value = seed;
+      u.uAA.value = cur.fxaa > 0.5 ? 1 : 0;
+      u.uTexel.value.set(1 / Math.max(1, Math.round(w * dpr)), 1 / Math.max(1, Math.round(h * dpr)));
       composer.render(dt);
     },
     dispose() { teardown(); },

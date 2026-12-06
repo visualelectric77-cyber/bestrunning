@@ -210,7 +210,7 @@ export async function createTheme(ctx) {
   const { clamp, clamp01, damp, smoothstep } = util;
   const B = base();
 
-  post.set({ toneMapping: 'aces', exposure: 0.95, bloomStrength: 0.27, bloomThreshold: 0.93, bloomRadius: 0.4, vignette: 0.32, saturation: 1.03 });
+  post.set({ toneMapping: 'aces', exposure: 0.95, bloomStrength: 0.27, bloomThreshold: 0.93, bloomRadius: 0.4, vignette: 0.32, saturation: 1.03, fxaa: globalThis.__NO_FXAA ? 0 : 1 });   // fxaa: bordes de Lucía sin escalera (postfx.js)
   if (globalThis.__LUCIA_VIEW) post.set({ bloomStrength: 0, vignette: 0 });      // vistas de revisión: sin resplandor
   ctx.scene.background = new THREE.Color('#020304');
 
