@@ -19,6 +19,9 @@ const NTAP = Math.max(1, Math.min(4, Math.round(globalThis.__LUCIA_AIRTAP ?? 2))
 const LAMPGL = /* glsl */ `
 uniform vec3 uLamp, uLampAx, uLampUp;   // el foco en los ejes de la sala: dónde está, hacia dónde apunta y su «arriba»
 uniform float uLampR, uAirK, uAirT;     // radio de la lente · cuánta niebla hay · su deriva (la bruma no es pareja: pasa despacio por los haces)
+uniform float uLampTop;                 // v43 · 1 = el foco cuelga del TECHO, detrás de Lucía, y cae en cono estrecho (0 = el de la pared del fondo)
+uniform float uLampE;                   // lo duro que es el borde del haz (4 = se pierde suave; 12 = cañón de borde limpio)
+uniform float uLampC;                   // medio ángulo del haz (tangente): 0,62 = baña el pasillo; 0,3 = un cañón
 uniform vec2 uLampF;                    // caída con la distancia: un foco con lente concentra el haz (su vértice queda detrás de la lámpara)
 float lampFall(float d) { float k = uLampF.x / (d + uLampF.y); return k * k; }      // 1 a la distancia de Lucía
 uniform sampler2D uGobo;                // la rejilla de la lente: reparte la luz en haces (fijos en la sala)
@@ -29,13 +32,13 @@ vec3 lampCol() { return mix(uZoneA, vec3(1.0), 0.28) * uSun; }      // la luz ll
 float lampCone(vec3 d, out vec2 q, out float r) {      // el cono del foco y dónde cae esa dirección en su rejilla
   float c = dot(d, uLampAx); q = vec2(0.0); r = 9.0; if (c < 0.25) return 0.0;
   q = vec2(d.x, dot(d, uLampUp)) / c; r = length(q);
-  return smoothstep(0.25, 0.50, c) / (1.0 + pow(r / 0.62, 4.0));
+  return smoothstep(0.25, 0.50, c) / (1.0 + pow(r / uLampC, uLampE));
 }
 vec2 lampQ(vec3 p) { vec3 d = p - uLamp; float c = dot(d, uLampAx); return c > 0.02 ? vec2(d.x, dot(d, uLampUp)) / c : vec2(9.0); }      // dónde cae un punto de la sala en la rejilla
 float lampField(vec3 d, float lod) {   // cuánta luz sale del foco en la dirección d (unitaria), EN EL AIRE: la rejilla la reparte en pinceles
   vec2 q; float r, cone = lampCone(d, q, r); if (cone <= 0.0) return 0.0;
   float g = textureLod(uGobo, q * 1.25 + vec2(0.37, 0.61), lod).r;       // desde cualquier lado se ven como rayos que salen del foco
-  return cone * mix(1.0, 0.04 + 3.0 * g, smoothstep(0.03, 0.085, r));     // el centro (ella), limpio
+  return cone * mix(1.0, 0.04 + 3.0 * g, max(smoothstep(0.03, 0.085, r), uLampTop));     // el centro (ella), limpio
 }
 float lampSurf(vec3 d) {               // … y SOBRE LAS COSAS: la misma rejilla desenfocada (una luz moteada suave, no un dibujo)
   vec2 q; float r, cone = lampCone(d, q, r); if (cone <= 0.0) return 0.0;
@@ -43,7 +46,7 @@ float lampSurf(vec3 d) {               // … y SOBRE LAS COSAS: la misma rejill
   return cone * mix(1.0, 0.50 + 1.35 * g, smoothstep(0.035, 0.10, r));
 }
 float pillarVis(vec3 P) {
-  float ax = abs(P.x), dy = uLamp.y - P.y; if (ax < 1.5 || dy < 0.35) return 1.0;
+  float ax = abs(P.x), dy = uLamp.y - P.y; if (uLampTop > 0.5 || ax < 1.5 || dy < 0.35) return 1.0;
   float u = ax / dy, lit = 1.0;
   for (int k = 0; k < NPIL; k++) { vec4 p = uPil[k];
     if (u < p.x - 0.05 || u > p.y + 0.05) continue;
@@ -79,10 +82,24 @@ float airlight(vec3 O, vec3 P) {       // luz que el aire manda a la cámara ent
   vec3 v = P - O; float T = length(v); vec3 dir = v / T;
   vec3 ol = uLamp - O; float tc = dot(ol, dir), hp = sqrt(max(dot(ol, ol) - tc * tc, 0.0)) + uLampF.y;
   float ta = atan(-tc / hp), dth = (atan((T - tc) / hp) - ta) / float(uAirN), j = 0.5 + (texture2D(uBN, (gl_FragCoord.xy + uBNo.xy) / 64.0).r - 0.5) * uBNo.z, acc = 0.0;
-  bool side = max(abs(O.x), abs(P.x)) > 1.5;                           // solo entonces cuentan los pilares
-  float A = uLamp.y - O.y, s0 = 0.0, u0 = O.x / max(A, 0.05); vec2 q0 = lampQ(O);
+  bool side = uLampTop < 0.5 && max(abs(O.x), abs(P.x)) > 1.5;       // solo entonces cuentan los pilares
+  float sa = 0.0, sb = T;
+  if (uLampTop > 0.5) {      // v43 · cañón del techo: el rayo solo cuenta DENTRO del cono (se corta con él, exacto): los tramos se reparten ahí y el borde sale limpio
+    float kc = uLampC * 1.5, c2 = 1.0 / (1.0 + kc * kc);
+    vec3 co = O - uLamp; float da = dot(dir, uLampAx), ca = dot(co, uLampAx);
+    float qa = da * da - c2, qb = da * ca - c2 * dot(dir, co), qc = ca * ca - c2 * dot(co, co), disc = qb * qb - qa * qc;
+    qa = abs(qa) < 1e-6 ? (qa < 0.0 ? -1e-6 : 1e-6) : qa;
+    if (disc <= 0.0) { if (!(qa > 0.0 && ca > 0.0)) return 0.0; }
+    else { float qq = -(qb + (qb < 0.0 ? -1.0 : 1.0) * sqrt(disc)), r1 = qq / qa, r2 = abs(qq) > 1e-9 ? qc / qq : r1; if (r1 > r2) { float t = r1; r1 = r2; r2 = t; }      // (la forma estable: sin restas que se anulen cuando el rayo va casi paralelo al borde del cono)
+      if (qa < 0.0) { if (ca + da * 0.5 * (r1 + r2) <= 0.0) return 0.0; sa = max(r1, 0.0); sb = min(r2, T); }
+      else if (ca + da * (r2 + 1.0) > 0.0) sa = max(r2, 0.0);
+      else if (ca + da * (r1 - 1.0) > 0.0) sb = min(r1, T);
+      else return 0.0;
+      if (sb <= sa) return 0.0; }
+  }
+  float A = uLamp.y - O.y, s0 = sa, u0 = O.x / max(A, 0.05); vec2 q0 = lampQ(O + dir * sa);
   for (int i = 0; i < NAIR; i++) { if (i >= uAirN) break;              // tramos más cortos donde el rayo pasa cerca del foco (uAirN ≤ NAIR: el modo ligero usa menos)
-    float s1 = i == uAirN - 1 ? T : tc + hp * tan(ta + dth * float(i + 1)), u1 = (O.x + dir.x * s1) / max(A - dir.y * s1, 0.05);
+    float s1 = uLampTop > 0.5 ? mix(sa, sb, float(i + 1) / float(uAirN)) : i == uAirN - 1 ? T : tc + hp * tan(ta + dth * float(i + 1)), u1 = (O.x + dir.x * s1) / max(A - dir.y * s1, 0.05);
     vec3 lx = O + dir * mix(s0, s1, j) - uLamp; float d = max(length(lx), 1e-3); vec3 ld = lx / d;
     // v41: cada tramo toma la rejilla YA PROMEDIADA sobre lo que el tramo cruza de ella (antes, un punto al azar: grano y trama).
     // De frente el rayo de la cámara va a lo largo de los pinceles (se ven nítidos); de lado los cruza (se funden, como en el aire de verdad).
@@ -91,7 +108,7 @@ float airlight(vec3 O, vec3 P) {       // luz que el aire manda a la cámara ent
       vec2 qq; float rr, cone = lampCone(ld, qq, rr);
       if (cone > 0.0) { vec2 dq = (q1 - qp) * 1.25; float ln = max(length(dq), 1e-5);
         float g = textureGrad(uGobo, (qp + q1) * 0.625 + vec2(0.37, 0.61), dq, vec2(-dq.y, dq.x) / ln * uAniW).r;
-        f = cone * mix(1.0, 0.04 + 3.0 * g, smoothstep(0.03, 0.085, rr)); }
+        f = cone * mix(1.0, 0.04 + 3.0 * g, max(smoothstep(0.03, 0.085, rr), uLampTop)); }      // (el cañón del techo no tiene centro limpio: se veía como un hilo en su eje)
     } else {
     for (int k = 0; k < NTAP; k++) f += lampField(normalize(O + dir * mix(s0, s1, (float(k) + j) / float(NTAP)) - uLamp), lodS);
     f /= float(NTAP); }
@@ -243,10 +260,10 @@ void main() {
     col += lampC * (vec3(m == 6 ? 0.02 : 0.05) * max(dot(N, Ld), 0.0) * 5.0 + (f0 + (1.0 - f0) * fres) * pow(max(dot(N, normalize(Ld + V)), 0.0), 40.0) * (m == 6 ? 0.9 : 1.6));
   } else if (m == 2) {                                   // muros y pilares
     vec3 alb = vec3(0.024, 0.025, 0.030), spill = vec3(0.0);
-    if (vP.y > uLamp.y + 0.3) {                          // la pared del foco: paneles con sus juntas, y lo que la lámpara salpica en ella
+    if (vP.y > mix(uLamp.y + 0.3, 12.7, uLampTop)) {                          // la pared del fondo: paneles con sus juntas, y lo que la lámpara salpica en ella
       float sx = abs(fract(vP.x / 1.5 + 0.5) - 0.5) * 1.5, sz = abs(vP.z - 3.1 - 1.55 * floor((vP.z - 3.1) / 1.55 + 0.5));
       alb *= 0.45 + 0.55 * smoothstep(0.0, 0.010 + 1.5 * (fwidth(vP.x) + fwidth(vP.z)), min(sx, sz));
-      vec2 rl = vP.xz - uLamp.xz; spill = lampCol() * (2.5 / (1.0 + dot(rl, rl) / 0.35)) * uDim;
+      vec2 rl = vP.xz - uLamp.xz; spill = lampCol() * (2.5 / (1.0 + dot(rl, rl) / 0.35)) * uDim * (1.0 - uLampTop);
     }
     col = alb * (light * 1.5 + keyL * 2.0 + lampC * max(dot(N, Ld), 0.0) * 7.0 + spill);
   } else if (m == 3) {                                   // banda: caucho con marcas que pasan a la velocidad real
@@ -289,7 +306,8 @@ void main() {
     float e = vLit.b * 0.08;
     if (vP.z > 5.5) {                                    // luminarias de techo: difusor con rejilla de celdas; de frente queman, de lado la rejilla las apaga
       vec2 cq = abs(fract(vP.xy / 0.22) - 0.5);
-      e *= mix(0.08, 1.0, smoothstep(0.30, 0.85, abs(dot(N, V)))) * mix(0.30, 1.0, smoothstep(0.0, 0.05 + 2.0 * (fwidth(vP.x) + fwidth(vP.y)) / 0.22, 0.5 - max(cq.x, cq.y)));
+      e *= mix(1.0, 0.16, uLampTop) * mix(0.08, 1.0, smoothstep(0.30, 0.85, abs(dot(N, V)))) *      // (v43: con la sala a oscuras y el cañón, vistas desde abajo lo quemaban todo: su difusor se ve encendido, no blanco)
+        mix(0.30, 1.0, smoothstep(0.0, 0.05 + 2.0 * (fwidth(vP.x) + fwidth(vP.y)) / 0.22, 0.5 - max(cq.x, cq.y)));
     }
     col = vec3(e);
   }
@@ -340,7 +358,12 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
     envU.uKeyDir.value.set(dx / d, dz / d, -dy / d); envU.uSBox.value.set(d / (kw / 2), d / ((kd / 2) * (dz / d))); }
   // ── EL FOCO: su sitio en la sala (ejes de la sala: x a los lados, y hacia el fondo, z arriba) y todo lo que se calcula desde él
   const YW = meta.wallY ?? 13.0;                             // la pared del fondo (v41: horneada con la sala)
-  const LAMP = new THREE.Vector3(0, YW - 0.55, 3.1), LR = 0.18, AIM = new THREE.Vector3(0, 0.05, 1.25);
+  // v43 (Nacho, 7 dic: «la luz del foco de atrás quema mucho y deslumbra… a contraluz apenas se le ve a Lucía» → eligió «cañón
+  // desde el techo»): el foco ya no está en la pared mirando a la cámara. Cuelga del TECHO justo detrás de Lucía y cae sobre ella
+  // en un cono estrecho: la cámara queda fuera del haz (no deslumbra), a ella le dibuja el contorno y en el aire se ve la columna
+  // de luz. __LUCIA_FOCO = 'pared' deja el de antes (v40–v42) para comparar.
+  const TOP = (globalThis.__LUCIA_FOCO ?? 'techo') !== 'pared';
+  const LAMP = new THREE.Vector3(...(globalThis.__LUCIA_LAMP || (TOP ? [0, 1.8, 5.7] : [0, YW - 0.55, 3.1]))), LR = 0.18, AIM = new THREE.Vector3(...(globalThis.__LUCIA_AIM || (TOP ? [0, 0.0, 1.0] : [0, 0.05, 1.25])));
   const LAX = AIM.clone().sub(LAMP).normalize(), LUP = new THREE.Vector3(1, 0, 0).cross(LAX).negate().normalize();
   const gobo = (() => {      // la rejilla de la lente: manchas de luz de tamaños distintos (cada una, un pincel de luz en el aire), fijas
     const W = 512, H = 512, d = new Uint8Array(W * H * 4);
@@ -366,7 +389,7 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
   const pil = Array.from({ length: NPIL }, (_, k) => { const x = 1.72 + 0.04 * k, y = 1.2 + 2.6 * k, h = 0.17; let u0 = 1e9, u1 = -1e9;
     for (const cx of [x - h, x + h]) for (const cy of [y - h, y + h]) { const u = cx / (LAMP.y - cy); u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
     return new THREE.Vector4(u0, u1, y - h, x + h); });
-  const LMP = { uLamp: { value: LAMP }, uLampAx: { value: LAX }, uLampUp: { value: LUP }, uLampR: { value: LR }, uLampD2: { value: LAMP.distanceToSquared(AIM) }, uLampF: { value: new THREE.Vector2(LAMP.distanceTo(AIM) + 2.5, 2.5) },
+  const LMP = { uLamp: { value: LAMP }, uLampAx: { value: LAX }, uLampUp: { value: LUP }, uLampR: { value: LR }, uLampC: { value: globalThis.__LUCIA_CONE ?? (TOP ? 0.13 : 0.62) }, uLampE: { value: globalThis.__LUCIA_CONEE ?? (TOP ? 10 : 4) }, uLampTop: { value: TOP ? 1 : 0 }, uLampD2: { value: LAMP.distanceToSquared(AIM) }, uLampF: { value: new THREE.Vector2(LAMP.distanceTo(AIM) + 2.5, 2.5) },
     uAirK: { value: 0 }, uAirT: { value: 0 }, uGobo: { value: gobo }, uPil: { value: pil }, uBN: { value: bnTex }, uBNo: { value: new THREE.Vector4(0, 0, 0.9, -3) }, uAniW: { value: 2 / 512 }, uAirN: { value: NAIR },
     uLsA: { value: Array.from({ length: NLS }, () => new THREE.Vector3(0, 0, 1)) }, uLsB: { value: Array.from({ length: NLS }, () => new THREE.Vector3(0, 0, 1)) },
     uLsR: { value: new Float32Array(NLS) }, uLsBox: { value: new THREE.Vector4(1, -1, 1, -1) }, uLsD: { value: 1e6 } };
@@ -414,7 +437,7 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
   // detrás de Lucía: lo que se ve de ella es el halo en la niebla alrededor de su silueta y los haces que salen por los
   // lados (ella los tapa: van detrás), su reflejo en el suelo y el polvo del aire, que pasa a la velocidad de la cinta.
   // Sin objetos nuevos en la sala: solo luz. __LUCIA_STAGE = 0 lo apaga.
-  const SU = { uZoneA: U.uZoneA, uK: { value: 0 }, uT: { value: 0 }, uBeat: U.uBeat, uBurst: U.uBurst, uHot: U.uHot, uDim: U.uDim, uDrift: { value: 0 }, uPx: { value: 1 }, uSc: { value: 1 }, uCy: { value: 1.62 }, uSunK: { value: 0 }, uLamp: LMP.uLamp, uLampAx: LMP.uLampAx, uLampD2: LMP.uLampD2 };
+  const SU = { uZoneA: U.uZoneA, uK: { value: 0 }, uT: { value: 0 }, uBeat: U.uBeat, uBurst: U.uBurst, uHot: U.uHot, uDim: U.uDim, uDrift: { value: 0 }, uPx: { value: 1 }, uSc: { value: 1 }, uCy: { value: 1.62 }, uSunK: { value: 0 }, uDk: { value: 0 }, uLampC: LMP.uLampC, uLampE: LMP.uLampE, uLampTop: LMP.uLampTop, uLamp: LMP.uLamp, uLampAx: LMP.uLampAx, uLampD2: LMP.uLampD2 };
   const qg = new THREE.BufferGeometry();
   qg.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-7, 0, -0.4, 7, 0, -0.4, 7, 0, 6.4, -7, 0, 6.4]), 3)); qg.setIndex([0, 1, 2, 0, 2, 3]);
   const back = new THREE.Mesh(qg, new THREE.ShaderMaterial({
@@ -448,14 +471,22 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
     add(new THREE.CylinderGeometry(LR + 0.07, LR + 0.04, 0.40, 40, 1, true), 0, 0.20, 0);        // carcasa (eje a lo largo del pasillo)
     add(new THREE.CircleGeometry(LR + 0.04, 40), 0, 0.40, 0, -Math.PI / 2);                        // su tapa trasera
     add(new THREE.TorusGeometry(LR + 0.05, 0.03, 10, 48), 0, 0.0, 0, Math.PI / 2);                // aro de la boca
-    add(new THREE.BoxGeometry(0.16, 0.30, 0.16), 0, 0.50, 0.02);                                   // brazo a la pared
+    if (!TOP) add(new THREE.BoxGeometry(0.16, 0.30, 0.16), 0, 0.50, 0.02);                         // brazo a la pared
+    else {      // v43 · cuelga del techo: horquilla a los lados de la carcasa, tubo hasta el techo y la barra de la que cuelga (ejes de la sala)
+      const zc = meta.ceil ?? 6.2, hang = (geo, x, y, z) => { const m = new THREE.Mesh(geo, dark); m.position.set(x, y, z); foco.add(m); };
+      const cy = LAMP.y - LAX.y * 0.20, cz = LAMP.z - LAX.z * 0.20;                                  // el centro de la carcasa
+      for (const sx of [-1, 1]) hang(new THREE.BoxGeometry(0.03, 0.06, 0.34), LAMP.x + sx * (LR + 0.09), cy, cz + 0.13);
+      hang(new THREE.BoxGeometry(2 * (LR + 0.09) + 0.03, 0.06, 0.03), LAMP.x, cy, cz + 0.30);
+      hang(new THREE.BoxGeometry(0.06, 0.06, Math.max(0.05, zc - cz - 0.30)), LAMP.x, cy, (zc + cz + 0.30) / 2);
+      hang(new THREE.BoxGeometry(3.2, 0.07, 0.07), LAMP.x, cy, zc - 0.06);
+    }
     const LE = { uZoneA: U.uZoneA, uSun: envU.uSun, uDim: U.uDim, uBeat: U.uBeat, uBurst: U.uBurst };
     const l = new THREE.Mesh(new THREE.CircleGeometry(LR, 48), new THREE.ShaderMaterial({ uniforms: LE,
       vertexShader: `varying vec2 vQ; varying float vMu; void main() { vQ = position.xy / ${LR.toFixed(2)}; vec4 w = modelMatrix * vec4(position, 1.0);
         vMu = dot(normalize(cameraPosition - w.xyz), normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0))); gl_Position = projectionMatrix * viewMatrix * w; }`,
       fragmentShader: `precision highp float; uniform vec3 uZoneA; uniform float uSun, uDim, uBeat, uBurst; varying vec2 vQ; varying float vMu;
         void main() { float r = length(vQ), mu = max(vMu, 0.0);
-          float e = (0.22 + 9.0 * pow(mu, 2.5)) * (1.0 - 0.45 * r * r) * (0.86 + 0.14 * cos(r * 44.0));      // de frente quema; de lado se ven los anillos de la lente
+          float e = (0.22 + 9.0 * pow(mu, ${TOP ? '40.0' : '2.5'})) * (1.0 - 0.45 * r * r) * (0.86 + 0.14 * cos(r * 44.0));      // de frente quema; de lado se ven los anillos de la lente
           gl_FragColor = vec4(mix(uZoneA, vec3(1.0), 0.72) * e * uSun * uDim * (1.0 + 0.08 * uBeat + 0.5 * uBurst), 1.0); ${ctx.shaders.OUTPUT} }` }));
     l.rotation.x = Math.PI / 2; l.position.y = -0.01; g.add(l); return l; })();
   // el resplandor de la lente: lo que una cámara ve alrededor de una luz que quema. Va EN LA LÁMPARA (medio metro hacia la
@@ -468,6 +499,65 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
         float g = (exp(-r * r / 0.055) * 2.4 + exp(-r * r / 0.30) * 0.35 + exp(-r / 0.35) * 0.14) * (1.0 - smoothstep(0.65, 1.0, q));
         gl_FragColor = vec4(mix(uZoneA, vec3(1.0), 0.55) * g * uK * uDim * (1.0 + 0.08 * uBeat + 0.5 * uBurst), 1.0); ${ctx.shaders.OUTPUT} }` }));
   glow.frustumCulled = false; glow.renderOrder = 4; glow.scale.setScalar(1.5); foco.add(glow);
+  // v44 · DOS CABEZAS MÓVILES en la misma barra del techo (Nacho, 7 dic: «que sea muy muy espectacular»). Cada una es un aparato
+  // (carcasa + lente) que gira, y su haz es un cono de verdad: en cada píxel se calcula cuánto aire iluminado atraviesa la mirada
+  // (la cuerda del rayo dentro del cono), así que tiene borde, grosor y se ve bien desde dentro. Caen DETRÁS de ella (el suelo
+  // entre Lucía y el fondo): nunca la tocan, no hay que iluminarla con ellos, y de frente se cruzan en X a su espalda.
+  // Solo se encienden cuando el tramo aprieta (uHot), en el cambio de tramo (un abanico que se abre) y en la fiesta del final.
+  const MH = TOP && (globalThis.__LUCIA_MH ?? 1) ? (() => {
+    const zc = meta.ceil ?? 6.2, cy = LAMP.y - LAX.y * 0.20, C = globalThis.__LUCIA_MHC ?? 0.036, DOWN = new THREE.Vector3(0, -1, 0);
+    const body = new THREE.ShaderMaterial({ uniforms: { uZoneA: U.uZoneA, uDim: U.uDim },
+      vertexShader: 'varying vec3 vN; void main() { vN = normalMatrix * normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `precision highp float; uniform vec3 uZoneA; uniform float uDim; varying vec3 vN;
+        void main() { float f = pow(1.0 - abs(normalize(vN).z), 3.0); gl_FragColor = vec4(vec3(0.010, 0.0105, 0.012) + (vec3(0.025) + uZoneA * 0.05) * f * uDim, 1.0); ${ctx.shaders.OUTPUT} }` });
+    const mk = (sx) => {
+      const A = new THREE.Vector3(LAMP.x + sx * 1.3, cy, zc - 0.42), ax = new THREE.Vector3(0, 0, -1), tg = new THREE.Vector3(sx, 3.5, 0);
+      const u = { uA: { value: A }, uAx: { value: ax }, uC: { value: C }, uL: { value: 7 }, uK: { value: 0 }, uCamS: U.uCamS, uZoneA: U.uZoneA, uDim: U.uDim, uLocal: { value: new THREE.Matrix4() }, uT: SU.uT };
+      const cg = new THREE.ConeGeometry(1, 1, 40, 1, true); cg.translate(0, -0.5, 0);      // vértice en el origen, boca en y = −1
+      const beam = new THREE.Mesh(cg, new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.BackSide,
+        vertexShader: 'uniform mat4 uLocal; varying vec3 vS; void main() { vS = (uLocal * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: `precision highp float; uniform vec3 uA, uAx, uCamS, uZoneA; uniform float uC, uL, uK, uDim, uT; varying vec3 vS;
+          void main() { vec3 d = normalize(vS - uCamS), co = uCamS - uA;
+            float c2 = 1.0 / (1.0 + uC * uC), da = dot(d, uAx), ca = dot(co, uAx);
+            float qa = da * da - c2, qb = da * ca - c2 * dot(d, co), qc = ca * ca - c2 * dot(co, co), disc = qb * qb - qa * qc;
+            if (disc <= 0.0) discard; qa = abs(qa) < 1e-6 ? (qa < 0.0 ? -1e-6 : 1e-6) : qa;
+            float qq = -(qb + (qb < 0.0 ? -1.0 : 1.0) * sqrt(disc)), r1 = qq / qa, r2 = abs(qq) > 1e-9 ? qc / qq : r1; if (r1 > r2) { float t = r1; r1 = r2; r2 = t; }
+            float ta, tb;
+            if (qa < 0.0) { if (ca + da * 0.5 * (r1 + r2) <= 0.0) discard; ta = r1; tb = r2; }
+            else if (ca + da * (r2 + 1.0) > 0.0) { ta = r2; tb = 1e4; } else if (ca + da * (r1 - 1.0) > 0.0) { ta = -1e4; tb = r1; } else discard;
+            if (abs(da) > 1e-5) { float h0 = (0.12 - ca) / da, h1 = (uL - ca) / da; ta = max(ta, min(h0, h1)); tb = min(tb, max(h0, h1)); }      // del aparato al suelo
+            ta = max(ta, 0.0); if (tb <= ta) discard;
+            float tm = 0.5 * (ta + tb), hm = max(ca + da * tm, 0.12); vec3 pm = co + d * tm; float rho = sqrt(max(dot(pm, pm) - hm * hm, 0.0)), q = rho / (uC * hm);
+            float prof = pow(max(1.0 - q * q, 0.0), 0.7), w = uC * hm, b = (tb - ta) / w * prof * (0.55 / (0.35 + hm));      // la cuerda, en diámetros; más viva junto al aparato
+            b = min(b, 9.0) * (0.86 + 0.14 * sin(hm * 5.0 - uT * 1.3)) * (1.0 - smoothstep(uL - 0.5, uL, hm) * 0.5);
+            b *= smoothstep(0.7, 2.8, tm);      // el aire pegado a la cámara no vela el plano (de espaldas la cámara queda entre los haces)
+            gl_FragColor = vec4(mix(uZoneA, vec3(1.0), 0.10) * b * uK * uDim, 1.0); ${ctx.shaders.OUTPUT} }` }));
+      beam.frustumCulled = false; beam.renderOrder = 5; beam.visible = false; stage.add(beam);
+      const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 40), new THREE.ShaderMaterial({ uniforms: u, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+        vertexShader: 'varying vec2 vQ; void main() { vQ = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: `precision highp float; uniform vec3 uZoneA; uniform float uK, uDim; varying vec2 vQ;
+          void main() { float r = length(vQ); gl_FragColor = vec4(mix(uZoneA, vec3(1.0), 0.30) * (exp(-r * r * 5.5) * 0.85 + exp(-r * r * 1.6) * 0.16) * (1.0 - smoothstep(0.8, 1.0, r)) * uK * uDim, 1.0); ${ctx.shaders.OUTPUT} }` }));
+      pool.frustumCulled = false; pool.renderOrder = 3; pool.visible = false; stage.add(pool);
+      const head = new THREE.Group(); head.position.copy(A); head.visible = false; stage.add(head);
+      const hm = (geo, y, rx) => { const m = new THREE.Mesh(geo, body); m.position.y = y; if (rx) m.rotation.x = rx; head.add(m); };
+      hm(new THREE.CylinderGeometry(0.085, 0.10, 0.30, 28, 1, true), 0.15); hm(new THREE.CircleGeometry(0.085, 28), 0.30, -Math.PI / 2); hm(new THREE.TorusGeometry(0.10, 0.018, 8, 32), 0.0, Math.PI / 2);
+      const yoke = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, zc - A.z - 0.06), body); yoke.position.set(A.x, A.y, (zc + A.z) / 2 + 0.02); yoke.visible = false; stage.add(yoke);
+      const eye = new THREE.Mesh(new THREE.CircleGeometry(0.085, 28), new THREE.ShaderMaterial({ uniforms: u,
+        vertexShader: `varying vec2 vQ; varying float vMu; void main() { vQ = position.xy / 0.085; vec4 w = modelMatrix * vec4(position, 1.0);
+          vMu = dot(normalize(cameraPosition - w.xyz), normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0))); gl_Position = projectionMatrix * viewMatrix * w; }`,
+        fragmentShader: `precision highp float; uniform vec3 uZoneA; uniform float uK, uDim; varying vec2 vQ; varying float vMu;
+          void main() { float r = length(vQ), mu = max(vMu, 0.0); gl_FragColor = vec4(mix(uZoneA, vec3(1.0), 0.6) * (0.35 + 5.0 * pow(mu, 24.0)) * (1.0 - 0.4 * r * r) * (0.25 + uK) * uDim, 1.0); ${ctx.shaders.OUTPUT} }` }));
+      eye.rotation.x = Math.PI / 2; eye.position.y = -0.005; head.add(eye);
+      return { sx, A, ax, tg, u, beam, pool, head, yoke,
+        aim(k) { ax.copy(tg).sub(A); const L = ax.length(); ax.multiplyScalar(1 / L); u.uL.value = L; u.uK.value = k;
+          const on = k > 0.004; beam.visible = pool.visible = on; head.visible = yoke.visible = true;
+          head.quaternion.setFromUnitVectors(DOWN, ax);
+          if (!on) return;
+          beam.position.copy(A); beam.quaternion.copy(head.quaternion); beam.scale.set(C * (L + 0.4) * 1.08, L + 0.4, C * (L + 0.4) * 1.08); beam.updateMatrix(); u.uLocal.value.copy(beam.matrix);
+          const r = C * L * 2.6; pool.position.set(tg.x, tg.y, 0.012); pool.scale.set(r, r / Math.max(0.3, -ax.z), 1); pool.rotation.z = Math.atan2(-ax.x, ax.y); } };
+    };
+    return { a: mk(-1), b: mk(1), ph: 0, kick: 0, was: 0, k: 0 };
+  })() : null;
   const lv = new THREE.Vector3(), lq = new THREE.Quaternion(), lq2 = new THREE.Quaternion();
   // (Por defecto, modo 'ambos': el HALO radial va detrás de ella en todos los planos y estos haces horizontales se suman solo
   //  cuando el tramo aprieta —uHot—: en un sprint de perfil, la luz le pasa por los lados. __LUCIA_SIDEMODE = 'halo' | 'haces' para comparar.)
@@ -510,23 +600,36 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
   };
   const sideB = SIDE(false), sideF = SIDE(true);
   // polvo en el aire: motas que solo se ven donde les da la luz; el mundo pasa hacia atrás, y ellas con él
-  const ND = 520, dp = new Float32Array(ND * 3), ds = new Float32Array(ND);
+  // v43: con el cañón del techo, además, MOTAS dentro de la columna de luz (caen despacio, entran y salen del haz y solo ahí brillan)
+  const ND0 = 520, ND1 = ND0 + (TOP ? 440 : 0), ND = ND1 + (MH ? 280 : 0), dp = new Float32Array(ND * 3), ds = new Float32Array(ND), dm = new Float32Array(ND);
   { let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < ND; i++) { dp[i * 3] = (rnd() * 2 - 1) * 2.6; dp[i * 3 + 1] = rnd() * 16; dp[i * 3 + 2] = 0.25 + rnd() * 3.0; ds[i] = rnd(); } }
-  const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(dp, 3)); dg.setAttribute('aS', new THREE.BufferAttribute(ds, 1));
+    for (let i = 0; i < ND0; i++) { dp[i * 3] = (rnd() * 2 - 1) * 2.6; dp[i * 3 + 1] = rnd() * 16; dp[i * 3 + 2] = 0.25 + rnd() * 3.0; ds[i] = rnd(); }
+    for (let i = ND0; i < ND1; i++) { dp[i * 3] = (rnd() * 2 - 1) * 0.95; dp[i * 3 + 1] = -1.3 + rnd() * 3.4; dp[i * 3 + 2] = 0.2 + rnd() * 5.2; ds[i] = rnd(); dm[i] = 1; }
+    for (let i = ND1; i < ND; i++) { dp[i * 3] = rnd(); dp[i * 3 + 1] = rnd() * 6.2832; dp[i * 3 + 2] = Math.sqrt(rnd()) * 0.92; ds[i] = rnd(); dm[i] = 2 + (i & 1); } }      // v45 · motas dentro de cada haz móvil: (a lo largo, ángulo, radio)
+  SU.uMhA = { value: MH ? [MH.a.A, MH.b.A] : [new THREE.Vector3(), new THREE.Vector3()] }; SU.uMhAx = { value: MH ? [MH.a.ax, MH.b.ax] : [new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -1)] };
+  SU.uMhL = { value: [7, 7] }; SU.uMhC = { value: MH ? MH.a.u.uC.value : 0.04 }; SU.uMhK = { value: 0 };
+  const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(dp, 3)); dg.setAttribute('aS', new THREE.BufferAttribute(ds, 1)); dg.setAttribute('aM', new THREE.BufferAttribute(dm, 1));
   const dust = new THREE.Points(dg, new THREE.ShaderMaterial({
     uniforms: SU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `attribute float aS; uniform float uDrift, uT, uPx, uSunK, uLampD2; uniform vec3 uLamp, uLampAx; varying float vA;
-      void main() { vec3 p = position; p.y = mod(p.y + uDrift * (0.6 + 0.8 * aS), 16.0) - 3.2;
-        p.x += 0.12 * sin(uT * 0.31 + aS * 40.0); p.z += 0.10 * sin(uT * 0.23 + aS * 91.0);
+    vertexShader: `attribute float aS, aM; uniform float uDrift, uT, uPx, uSunK, uLampD2, uLampC, uLampE, uLampTop, uMhC, uMhK; uniform vec3 uLamp, uLampAx; uniform vec3 uMhA[2], uMhAx[2]; uniform float uMhL[2]; varying float vA;
+      void main() { vec3 p = position; float mh = step(1.5, aM);
+        if (mh > 0.5) { vec3 A = aM > 2.5 ? uMhA[1] : uMhA[0], ax = aM > 2.5 ? uMhAx[1] : uMhAx[0]; float L = aM > 2.5 ? uMhL[1] : uMhL[0];
+          float h = 0.6 + fract(position.x + uT * 0.02 * (0.5 + aS)) * (L - 0.7); vec3 e1 = normalize(cross(ax, vec3(1.0, 0.0, 0.0))), e2 = cross(ax, e1);
+          p = A + ax * h + (e1 * cos(position.y) + e2 * sin(position.y)) * position.z * uMhC * h; }
+        else { if (aM > 0.5) p.z = 0.2 + mod(p.z - 0.2 - uT * 0.035 * (0.5 + aS), 5.2); else p.y = mod(p.y + uDrift * (0.6 + 0.8 * aS), 16.0) - 3.2;
+          p.x += 0.12 * sin(uT * 0.31 + aS * 40.0); p.z += 0.10 * sin(uT * 0.23 + aS * 91.0); }
         vec4 mv = modelViewMatrix * vec4(p, 1.0); gl_Position = projectionMatrix * mv;
         float lit = exp(-(p.x * p.x + (p.z - 1.7) * (p.z - 1.7) * 0.6) / 2.2);                       // más vivas cerca del eje de la luz
-        if (uSunK > 0.5) { vec3 ld = p - uLamp; float d2 = dot(ld, ld); lit = smoothstep(0.60, 0.97, dot(ld * inversesqrt(d2), uLampAx)) * min(uLampD2 / d2, 4.0) * 0.8; }      // con el foco: donde les da su luz
+        if (uSunK > 0.5) { vec3 ld = p - uLamp; float d2 = dot(ld, ld), c = dot(ld * inversesqrt(d2), uLampAx);      // con el foco: donde les da su luz
+          lit = uLampTop > 0.5 ? step(0.0, c) / (1.0 + pow(sqrt(max(1.0 - c * c, 0.0)) / max(c, 1e-3) / uLampC, uLampE)) * min(uLampD2 / d2, 5.0) * (aM > 0.5 ? 1.5 * (0.55 + 0.45 * sin(uT * 1.7 + aS * 50.0)) : 0.8)
+            : smoothstep(0.60, 0.97, c) * min(uLampD2 / d2, 4.0) * 0.8; }
+        if (mh > 0.5) lit = uMhK * 2.4 * pow(max(sin(uT * 2.3 + aS * 97.0), 0.0), 3.0) * (1.0 - position.z * position.z);
+        if (aM > 0.5 && uSunK < 0.5) lit = 0.0;
         vA = lit * (0.35 + 0.65 * aS) * smoothstep(-3.2, -1.6, p.y) * smoothstep(12.8, 9.0, p.y) * smoothstep(0.5, 1.6, -mv.z);
         gl_PointSize = uPx * (1.2 + 2.6 * aS) / max(-mv.z, 0.6); }`,
-    fragmentShader: `precision highp float; uniform vec3 uZoneA; uniform float uK, uDim; varying float vA;
+    fragmentShader: `precision highp float; uniform vec3 uZoneA; uniform float uDk, uDim; varying float vA;
       void main() { vec2 c = gl_PointCoord - 0.5; float a = exp(-dot(c, c) * 14.0) * vA; if (a < 0.004) discard;
-        gl_FragColor = vec4(mix(uZoneA, vec3(1.0), 0.55) * a * 0.55 * uK * uDim, 1.0); ${ctx.shaders.OUTPUT} }`,
+        gl_FragColor = vec4(mix(uZoneA, vec3(1.0), 0.55) * a * 0.55 * uDk * uDim, 1.0); ${ctx.shaders.OUTPUT} }`,
   }));
   dust.frustumCulled = false; dust.renderOrder = 6; stage.add(dust);
   // FINAL DE CLASE (v32): dos FUENTES DE CHISPAS de luz a los lados de la cinta, un poco por detrás de ella, como las de un
@@ -568,7 +671,7 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
   const mirror = (v, isDir) => { if (!isDir) v.sub(fp); v.addScaledVector(fn, -2 * v.dot(fn)); if (!isDir) v.add(fp); return v; };
   const reflect = (s) => {
     const rn = ctx.renderer, cam = ctx.camera, on = Math.min(1, Math.max(0, globalThis.__LUCIA_REFL ?? 1)), mesh = s.body?.mesh;
-    U.uReflK.value.x = 0; if (!rn || !mesh || on < 0.01 || lite > 0) return;
+    U.uReflK.value.x = 0; if (!rn || !mesh || on < 0.01 || lite > 0 || !(s.refl ?? 1)) return;      // s.refl: la escena dice en qué planos se ve (v43)
     fn.set(0, 0, 1).transformDirection(stage.matrixWorld); fp.set(0, 0, 0).applyMatrix4(stage.matrixWorld);       // el plano del suelo, en el mundo
     cam.updateMatrixWorld(); r1.setFromMatrixPosition(cam.matrixWorld);
     if (r1.clone().sub(fp).dot(fn) < 0.03) return;                                                                 // cámara a ras o por debajo del suelo
@@ -613,17 +716,18 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
         // de tres cuartos se ve desplazado hacia el fondo, desde arriba queda por encima de ella, de lado se ve de canto (y se
         // apaga: ahí mandan los haces) y con la cámara a su espalda no está en cuadro. Nada de destellos «detrás de ella» por norma.
         // v40 · con el FOCO no hay planos de destellos: la pared, la lámpara y la niebla (en el sombreador de la sala) lo hacen todo
+        SU.uDk.value = solOn && TOP ? st * (globalThis.__LUCIA_MOTAS ?? 1) : SU.uK.value;      // el polvo: con el cañón del techo, las motas dentro del haz
         if (solOn) SU.uK.value = 0;
         foco.visible = solOn;
         if (solOn) { lv.copy(cs).sub(LAMP); const dl = Math.max(0.5, lv.length()), mu = Math.max(0, lv.dot(LAX) / dl);
           glow.position.copy(LAMP).addScaledVector(lv, 0.5 / dl); glow.quaternion.copy(stage.getWorldQuaternion(lq).invert().multiply(ctx.camera.getWorldQuaternion(lq2)));
-          GU.uK.value = st * Math.pow(mu, 2.5); glow.visible = GU.uK.value > 0.003; }
+          GU.uK.value = st * Math.pow(mu, TOP ? 40 : 2.5) * (globalThis.__LUCIA_GLOW ?? 1); glow.visible = GU.uK.value > 0.003; }
  U.uAirT.value = (U.uAirT.value + f.dt * 0.004) % 64;
         { // la cámara se adapta: con la lámpara en cuadro cierra el diafragma; sin ella (de perfil, de espalda) lo abre y los haces del aire se ven más
           lv.set(0, 0, -1).applyQuaternion(ctx.camera.getWorldQuaternion(lq2)).transformDirection(inv); const tl = lq.set(LAMP.x - cs.x, LAMP.y - cs.y, LAMP.z - cs.z, 0);
           const c = (lv.x * tl.x + lv.y * tl.y + lv.z * tl.z) / Math.max(0.5, Math.hypot(tl.x, tl.y, tl.z)), kx = Math.min(1, Math.max(0, (0.92 - c) / 0.37));
           const kb = Math.min(1, Math.max(0, -c / 0.7)), want = 1 + (globalThis.__LUCIA_AIRX ?? 0.9) * kx * kx * (3 - 2 * kx) * (1 - 0.8 * kb * kb * (3 - 2 * kb)); airX += (want - airX) * (airX0 ? 1 - Math.exp(-f.dt * 2.5) : 1); airX0 = true;
-          U.uAirK.value = solOn ? (globalThis.__LUCIA_AIR ?? 0.0048) * st * airX : 0; } SU.uSunK.value = solOn ? 1 : 0;
+          U.uAirK.value = solOn ? (globalThis.__LUCIA_AIR ?? (TOP ? 0.06 : 0.0048)) * st * (TOP ? 1 : airX) : 0; } SU.uSunK.value = solOn ? 1 : 0;
         for (let i = 0; i < meta.blades.length; i++) U.uBladeK.value[i].x = solOn && meta.blades[i][1] > YW ? 0 : 14;      // las hojas de detrás de la pared no se reflejan
         { // la dirección del foco para el cuerpo de Lucía (mundo): de su pecho a la lámpara
           lv.set(LAMP.x - s.actor.position.x, LAMP.y - s.actor.position.y, LAMP.z - 1.3).normalize().transformDirection(stage.matrixWorld); envU.uSunDir.value.copy(lv); }
@@ -674,6 +778,19 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV }) 
       const bk = globalThis.__LUCIA_BURST ?? 0.2;      // v42: con la sala y la niebla de la v41 el estallido entero blanqueaba la pantalla ~0,4 s (Nacho, en el iPhone: «el inicio es un poco brusco»): se queda en un pulso de luz
       U.uBurst.value = s.burst * bk; U.uTick.value = s.tick; { const a = (s.slope || 0) * Math.PI / 180; U.uTilt.value.set(Math.sin(a), Math.cos(a)); }
       HU.uK.value *= 1 + 5 * s.burst * bk + 0.6 * s.tick;
+      if (MH) { // las cabezas móviles: barren al compás (un cruce cada 8 tiempos; cada 4 en sprint y en la fiesta) y se abren en abanico en cada cambio de tramo
+        const solOn = (envU.uSun?.value || 0) > 0.001, st = Math.min(1, Math.max(0, globalThis.__LUCIA_STAGE ?? 1)), hp = Math.max(hot, party), rm = f.reducedMotion;
+        if (!rm && s.burst > MH.was + 0.25) { MH.kick = 1; MH.ph = 0.5; } MH.was = s.burst;      // el golpe: salen cruzados y se abren de un tirón
+        MH.kick = Math.max(0, MH.kick - f.dt / 2.6);
+        const want = solOn && lite === 0 ? Math.max(Math.min(1, Math.max(0, (hp - 0.42) / 0.33)), Math.min(1, MH.kick * 2.2)) : 0;
+        MH.k += (want - MH.k) * (1 - Math.exp(-f.dt * (want > MH.k ? 9 : 2.2)));
+        const bps = Math.max(90, Math.min(190, f.bpm || 120)) / 60;
+        if (!rm) MH.ph = (MH.ph + f.dt * bps / (hp > 0.9 ? 4 : 8) * (1 + 2.2 * MH.kick * MH.kick)) % 1;
+        const c = Math.cos(MH.ph * 6.2832), sn = Math.sin(MH.ph * 6.2832), kk = MH.k * st * (globalThis.__LUCIA_MHK ?? 0.55) * (1 + (rm ? 0 : 0.22 * U.uBeat.value + 0.6 * (s.tick || 0)));      // … y laten con cada golpe de corazón del final
+        for (const m of [MH.a, MH.b]) { m.tg.set(m.sx * 1.2 * c, 3.7 + 0.9 * sn * m.sx + 0.5 * Math.sin(MH.ph * 12.5664), 0); m.aim(kk);
+          m.head.visible = m.yoke.visible = solOn; }
+        SU.uMhK.value = kk; SU.uMhL.value[0] = MH.a.u.uL.value; SU.uMhL.value[1] = MH.b.u.uL.value;
+      }
       reflect(s);
     },
     dispose() { envTex.dispose(); reflRT.dispose(); bnTex.dispose(); gobo.dispose(); },

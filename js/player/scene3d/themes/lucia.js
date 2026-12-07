@@ -410,20 +410,30 @@ export async function createTheme(ctx) {
   // palmadas con las manos abiertas a la altura del pecho (la sala late con cada una); 3) TE SEÑALA con el índice,
   // siguiendo a la cámara mientras sale en grúa, y asiente; 4) baja el brazo y se queda en jarras, recuperando.
   // Todo cabe en los 7 s que el reproductor deja el final en pantalla. Cada brazo: [flexión del hombro, codo, apertura, giro].
-  const CLAP_T = [1.12, 1.52, 1.92, 2.32, 2.72, 3.12], CH_END = 7.2;
-  const CH = { run: [-22, 100, 12, 4], pump: [-30, 128, 15, 3], open: [20, 92, 14, 4], shut: [20, 92, 8, 20], down: [-12, 25, 10, 0], hip: [-10, 30, 10, 0] };
+  // v45 (Nacho, 7 dic: «el final con los aplausos no aplaude bien, cámbialo por otra cosa que funcione bien»). Fuera las palmadas
+  // (las manos no llegaban a juntarse de verdad y en tres cuartos se leía como un «alto»). Ahora, tras el «¡sí!»: PUÑO AL PECHO,
+  // sobre su pantalla del pulso, cabeza un poco inclinada (respeto: «esto lo has hecho tú»), y dos golpes de corazón —el puño
+  // se separa un dedo y vuelve, y la sala late con cada uno—. Después te señala y asiente, y se queda en jarras. Un solo brazo
+  // y sin contacto entre manos: no hay nada que pueda quedar a medias.
+  const CLAP_T = [1.50, 1.74, 2.42, 2.66], CH_END = 7.2;
+  const CH = { run: [-22, 100, 12, 4], pump: [-30, 128, 15, 3], open: [28, 108, 10, 42], shut: [22, 120, 8, 50], down: [-12, 25, 10, 0], hip: [-10, 30, 10, 0] };
   const aim = { az: 0, el: 0 };                             // hacia dónde está la cámara vista desde su hombro (grados)
   const lerp4 = (o, a, b, u) => { for (let i = 0; i < 4; i++) o[i] = a[i] + (b[i] - a[i]) * u; };
   const pA = [0, 0, 0, 0], pB = [0, 0, 0, 0], pP = [0, 0, 0, 0];
-  const clapK = (t) => {                                    // 0 = manos separadas · 1 = palmada (cierra en 0,11 s, abre en 0,26)
+  const clapK = (t) => {                                    // el golpe de cada latido: 1 en el instante en que el puño toca el pecho, y se apaga
     let c = 0;
-    for (let i = 0; i < CLAP_T.length; i++) { const x = t - CLAP_T[i]; if (x > -0.11 && x < 0.26) c = Math.max(c, x < 0 ? Math.pow(1 + x / 0.11, 1.6) : 1 - smoothstep(0, 0.26, x)); }
+    for (let i = 0; i < CLAP_T.length; i++) { const x = t - CLAP_T[i]; if (x > 0 && x < 0.3) c = Math.max(c, (i % 2 ? 0.6 : 1) * (1 - smoothstep(0, 0.3, x))); }
+    return c;
+  };
+  const windK = (t) => {                                    // cuánto se separa el puño del pecho justo antes de cada golpe (0…1)
+    let c = 0;
+    for (let i = 0; i < CLAP_T.length; i++) { const x = (t - (CLAP_T[i] - 0.10)) / 0.075; c = Math.max(c, (i % 2 ? 0.55 : 1) * Math.exp(-x * x)); }
     return c;
   };
   const cheerArm = (t, o, right) => {
-    const pump = smoothstep(0.0, 0.26, t), rise = smoothstep(0.34, 0.86, t), c = clapK(t - (right ? 0 : 0.012));
+    const pump = smoothstep(0.0, 0.26, t), rise = smoothstep(0.34, 0.86, t), c = 1 - windK(t);
     lerp4(pA, CH.run, CH.pump, pump); lerp4(pB, CH.open, CH.shut, c);
-    if (!right) { pB[0] -= 3; pB[3] -= 2 * c; }             // la izquierda hace de base, un poco más baja y quieta: la derecha da la palmada
+    if (!right) lerp4(pB, CH.down, CH.down, 0);             // la izquierda, suelta abajo: el gesto es de un solo brazo
     lerp4(o, pA, pB, rise + 0.10 * Math.sin(Math.PI * rise));
     const out = smoothstep(3.42, 4.05, t);                  // de aplaudir a señalar
     if (right) {
@@ -439,13 +449,13 @@ export async function createTheme(ctx) {
     cheerArm(t, cheer.r, true); cheerArm(t - 0.03, cheer.l, false);
     const pump = smoothstep(0, 0.26, t) * (1 - smoothstep(0.34, 0.8, t)), clapping = smoothstep(0.6, 1.0, t) * (1 - smoothstep(3.4, 3.9, t)), point = smoothstep(3.5, 4.1, t) * (1 - smoothstep(5.7, 6.4, t));
     const c = clapK(t);
-    cheer.fl = t < 0.5 ? 0 : 31; cheer.fr = t < 0.5 ? 0 : t < 3.62 ? 31 : t < 6.1 ? 2 : 31;
-    cheer.arch = (-9 * pump + 5 * clapping - 2.5 * c * clapping + 3 * point) * cheer.w;      // se recoge en el «¡sí!», saca pecho al aplaudir
+    cheer.fl = t < 0.5 ? 0 : 31; cheer.fr = t < 3.62 ? 0 : t < 6.1 ? 2 : 31;
+    cheer.arch = (-9 * pump + 6 * clapping - 2.0 * c * clapping + 3 * point) * cheer.w;      // se recoge en el «¡sí!», saca pecho con el puño en él
     cheer.sh = (5 * clapping + 3 * point) * cheer.w;
-    cheer.head = (-9 * pump + 3 * clapping + 5 * Math.sin(Math.max(0, t - 4.25) * 9.5) * Math.exp(-Math.max(0, t - 4.25) * 1.6) * point) * cheer.w;      // asiente al señalarte
-    cheer.sway = (2.6 * Math.sin(t * 2 * Math.PI / 0.8 + 0.6) * clapping - 4 * point) * cheer.w;
+    cheer.head = (-9 * pump + 8 * clapping + 5 * Math.sin(Math.max(0, t - 4.25) * 9.5) * Math.exp(-Math.max(0, t - 4.25) * 1.6) * point) * cheer.w;      // asiente al señalarte
+    cheer.sway = (-2.5 * clapping - 4 * point) * cheer.w;
     let p = t > 0.26 ? Math.exp(-(t - 0.26) / 0.18) : 0;      // la sala late con el «¡sí!» y con cada palmada
-    for (let i = 0; i < CLAP_T.length; i++) { const x = t - CLAP_T[i]; if (x > 0) p = Math.max(p, Math.exp(-x / 0.16)); }
+    for (let i = 0; i < CLAP_T.length; i++) { const x = t - CLAP_T[i]; if (x > 0) p = Math.max(p, (i % 2 ? 0.6 : 1) * Math.exp(-x / 0.16)); }
     cheer.pump = p; cheer.hips = smoothstep(CH_END - 1.3, CH_END - 0.2, t);
   };
   const look = { yaw: 0, pitch: 0, glance: 0, next: 38 };
@@ -528,7 +538,12 @@ export async function createTheme(ctx) {
     espejo: { anim(u, o) { camP([0.95, 0.30, 6.4], [0.55, 0.34, 5.6], [0, 0.62, 0.8], 40, u, o); } },                // a ras de suelo, de frente: ella y su reflejo en el suelo pulido, con el foco detrás
     pasillo: { anim(u, o) { camP([0.3, 2.9, 7.6], [-0.1, 2.5, 6.4], [0, 1.75, -4], 40, u, o); } },                   // en el eje del pasillo, alta: la sala en perspectiva con el foco en el centro
     eclipse: { anim(u, o) { camP([-0.7, 1.26, 5.6], [0.7, 1.26, 5.3], [0, 1.5, 0], 30, u, o); } },                   // contraluz: la cámara cruza de lado a lado y el foco se esconde detrás de su cabeza y vuelve a salir (a media toma, salga por el lado que salga)
-    desdeFoco: { anim(u, o) { camP([0.9, 2.4, -9.6], [0.4, 2.1, -8.4], [0, 1.0, 0.5], 40, u, o); } },                // desde la lámpara: ella de espaldas, bañada de luz, y su reflejo viniendo hacia la cámara
+    desdeFoco: { anim(u, o) { camP([0.95, 5.25, -2.5], [0.70, 4.35, -2.15], [0, 0.95, 0.35], 46, u, o); } },                // desde la lámpara: ella de espaldas, bañada de luz, y su reflejo viniendo hacia la cámara
+    // PLANOS DEL CAÑÓN (v43; Nacho, 7 dic: «le falta más wow a los planos secundarios, que impacten»): hechos para el foco del techo.
+    orbita: { anim(u, o) { camK([1.20, 3.7, 0.95, 1.42, 40], [-0.10, 3.2, 1.40, 1.46, 40], u, o); } },           // la rodea medio giro a la altura del pecho: las hojas de luz pasan por detrás y el haz cae sobre ella
+    haz: { anim(u, o) { const th = (globalThis.__LUCIA_HAZS ?? -1) * (1.02 - 0.30 * u), R = 2.7 - 0.25 * u; o.p.set(Math.sin(th) * R, 0.30 + 0.12 * u, Math.cos(th) * R); o.l.set(0, 2.05 + 0.10 * u, 0); o.fov = 58; o.sk = 0; } },   // desde el suelo, mirando arriba: ella y la columna de luz entera hasta la lámpara (siempre por el lado sin la luminaria grande del techo, que desde abajo lo quemaba todo)
+    barrido: { anim(u, o) { camK([0.95, 3.5, 1.05, 1.44, 44], [-0.95, 3.5, 1.25, 1.46, 44], u, o); } },   // v45 · barrido: la cámara cruza por delante de ella de lado a lado a la altura del pecho; la sala y los haces pasan volando detrás
+    vertigo: { anim(u, o) { const e = u * u * (3 - 2 * u), R = 9.6 - 6.9 * e; o.p.set(0.0, 1.42, R); o.l.set(0, 1.46, 0); o.fov = 2 * Math.atan(1.22 / R) * 57.2958; o.sk = 0; } },   // travelling compensado: ella no cambia de tamaño y la sala se abre detrás
     // PLANOS DE CINE (cámara en movimiento, no corte): `anim(u, out)` con u = 0..1 a lo largo del plano. Van por claves
     // [t, θ, R, altura, altura a la que mira, focal] alrededor de ella (θ = 0: de frente). Desde la v41 la sala está
     // hecha entera (se puede mirar desde cualquier lado, también desde la lámpara); estos planos por claves se quedan en
@@ -580,8 +595,11 @@ export async function createTheme(ctx) {
   // la rotación: en tramos tranquilos, una vista distinta cada ~40 s de frontal; con Lucía encendida, perfil o contrapicado
   // (v41: entran los cuatro planos de la sala nueva —Nacho, 6 dic: «Sí, los cuatro»—: repartidos en la rotación tranquila;
   //  el contraluz y el espejo también cuando Lucía se enciende, y el pasillo en los cambios de tramo: se ve llegar el color desde el fondo)
-  const CYC = ['general', 'espejo', 'espalda', 'pies', 'heroe', 'pasillo', 'suelo', 'tres', 'espaldaBaja', 'eclipse', 'grua', 'hombro', 'cenital', 'desdeFoco', 'tresEspalda', 'pisada', 'gruaEspalda'],
-    CYC_HOT = ['perfil', 'eclipse', 'tresEspalda', 'heroe', 'espejo', 'suelo'], CYC_GATE = ['tres', 'pasillo', 'grua', 'general', 'gruaEspalda'];
+  const CYC = ['orbita', 'espejo', 'haz', 'espalda', 'general', 'vertigo', 'heroe', 'pasillo', 'pies', 'suelo', 'tres', 'espaldaBaja', 'eclipse', 'grua', 'hombro', 'cenital', 'desdeFoco', 'tresEspalda', 'pisada', 'gruaEspalda'],
+    CYC_HOT = ['barrido', 'general', 'vertigo', 'perfil', 'haz', 'desdeFoco', 'orbita', 'heroe', 'espejo', 'tresEspalda', 'suelo'], CYC_GATE = ['orbita', 'pasillo', 'grua', 'general', 'gruaEspalda', 'tres'];
+  // v43: el reflejo de Lucía en el suelo cuesta una pasada entera de su cuerpo. Solo se dibuja en los planos que lo enseñan
+  // (antes, en todos los que no eran el frontal: medido, +50 % por fotograma; en el iPhone esos planos iban a tirones).
+  const REFL = new Set(['espejo', 'pasillo', 'general', 'entrada', 'final']);
   const cineO = [0, 0, 0, 0, 0, 0];
   // Hermite entre claves (tangentes de Catmull-Rom; en los extremos, 0: sale y llega parada)
   const cine = (K, t) => {
@@ -771,15 +789,17 @@ export async function createTheme(ctx) {
       // te mira: con «Sigue tu cabeza», gira el cuello hacia donde estás (y los «ojos» de la máscara van un poco más allá);
       // sin él, apenas un vaivén lento para que no parezca una estatua
       {
-        const hw = f.reducedMotion || shot.name ? 0 : 1;          // en otro plano mira al frente, no a la cámara
+        // v43 (Nacho, 7 dic: «en los planos auxiliares corría muy robot… de frente corre como una persona»): en los otros planos
+        // la cabeza se quedaba CLAVADA al frente (ni vaivén). Ahora solo deja de seguirte a ti; el vaivén sigue, y algo más amplio.
+        const hw = f.reducedMotion || shot.name ? 0 : 1, lf = f.reducedMotion ? 0 : shot.name ? 1.7 : 1;          // en otro plano mira al frente, no a la cámara
         const lx = globalThis.__LUCIA_LOOK != null ? Number(globalThis.__LUCIA_LOOK) || 0 : clamp((f.head?.x || 0) / 0.10, -1, 1) * hw;
         const ly = clamp((f.head?.y || 0) / 0.08, -1, 1) * hw;
-        look.yaw = damp(look.yaw, lx * 16 + 1.6 * Math.sin(f.time * 0.31) * hw, 4, dt);
+        look.yaw = damp(look.yaw, lx * 16 + (1.6 * Math.sin(f.time * 0.31) + 0.7 * Math.sin(f.time * 0.83 + 2.0)) * lf, 4, dt);
         // de vez en cuando baja la vista a su consola un segundo, como quien mira el ritmo (nunca hablando ni en la cuenta atrás)
         look.next -= dt; look.glance = Math.max(0, look.glance - dt);
         if (look.next <= 0) { look.next = 34 + 21 * Math.abs(Math.sin(f.time * 7.7)); if (!voice && cd < 0.05 && hw && v > 3) look.glance = 1.5; }
         const gl = look.glance > 0 ? smoothstep(0, 0.35, look.glance) * smoothstep(1.5, 1.15, look.glance) : 0;
-        look.pitch = damp(look.pitch, ly * 7 + 0.8 * Math.sin(f.time * 0.23 + 1.3) * hw - 13 * gl, 4 + 4 * gl, dt);
+        look.pitch = damp(look.pitch, ly * 7 + (0.8 * Math.sin(f.time * 0.23 + 1.3) + 0.4 * Math.sin(f.time * 0.71)) * lf - 13 * gl, 4 + 4 * gl, dt);
         charU.uLook.value.set(clamp(look.yaw / 16, -1, 1), clamp(look.pitch / 7, -1, 1));
       }
       charU.uLevel.value = level;
@@ -814,7 +834,8 @@ export async function createTheme(ctx) {
       if (hr.zone > 0) charU.uHrCol.value.lerp(HRC[Math.min(5, hr.zone)], 1 - Math.exp(-dt * 2)); else charU.uHrCol.value.copy(zone);
       if (globalThis.__LUCIA_GEST) Object.assign(gest, globalThis.__LUCIA_GEST);      // laboratorio: gesto fijo { kind, w, t, n }
       body.update({
-        v, phase, dt, gest, slope: slope.deg, raise: cd * (1 - lv) * (1 - cheer.w), cheer: cheer.w > 0.001 ? cheer : null, level, effort: hr.effort, breath: hr.breath, guide: f.reducedMotion ? 0 : brg.w, lung: brg.lung, nod: nod * 0.6, bounce: globalThis.__LUCIA_BOUNCE ?? 0.6, upright: globalThis.__LUCIA_UP ?? 1,
+        v, phase, dt, gest, slope: slope.deg, raise: cd * (1 - lv) * (1 - cheer.w), cheer: cheer.w > 0.001 ? cheer : null, level, effort: hr.effort, breath: hr.breath, guide: f.reducedMotion ? 0 : brg.w, lung: brg.lung, nod: nod * 0.6, bounce: (globalThis.__LUCIA_BOUNCE ?? 0.6) * (f.reducedMotion ? 1 : 1 + 0.10 * Math.sin(f.time * 0.37 + 2.0)), vary: f.reducedMotion || globalThis.__LUCIA_VARY === 0 ? 1 : 1 + 0.045 * Math.sin(f.time * 0.53) + 0.03 * Math.sin(f.time * 1.31 + 1.0),      // v43: la zancada respira (cada una, un pelo distinta de la anterior)
+         upright: globalThis.__LUCIA_UP ?? 1,
         lookYaw: look.yaw, lookPitch: look.pitch + cheer.head, count: cdN, drop: drop.v * (1 - lv) * (1 - cheer.w), time: f.time, rest: Math.max(rest.pose, cheer.hips * (v < 0.5 ? 1 : 0)) * (1 - cd) * (1 - lv) * (1 - (gest.w || 0)), lift: lv, liftAng: lift.ang, liftFlex: lift.flex, liftOpen: lift.open,
       });
       actor.updateMatrixWorld(true); invActor.copy(actor.matrixWorld).invert();
@@ -905,7 +926,7 @@ export async function createTheme(ctx) {
       charU.uBlink.value = blinkT < 0 ? 1 : 0;
       charU.uGlow.value = 1.5 + 1.0 * gateFlash + 1.6 * burst + 0.5 * (f.reducedMotion ? 0 : tick) + 0.25 * (f.reducedMotion ? 0 : f.spectrum.bass);
       { // luz de cine: la principal baja con la sala en reposo y sube un punto en el estallido de cada cambio de tramo
-        const lab = globalThis.__LUCIA_CINE, kk = globalThis.__LUCIA_KEY ?? 1;
+        const lab = globalThis.__LUCIA_CINE, kk = globalThis.__LUCIA_KEY ?? ((globalThis.__LUCIA_FOCO ?? 'techo') !== 'pared' ? 1.1 : 1);      // v43: con el cañón del techo, la principal (de frente) un punto más
         envU.uCine.value = lab != null ? Number(lab) || 0 : 1;
         envU.uKeyCol.value.copy(KEY0).multiplyScalar(kk * (1 - rest.k * (0.55 - 0.42 * chg * chg)) * (1 + 0.25 * burst));
         const lk = globalThis.__LUCIA_LOOK2; if (lk) { envU.uFill.value = lk.fill ?? 0.20; envU.uRim.value = lk.rim ?? 2.4; }
@@ -918,7 +939,7 @@ export async function createTheme(ctx) {
         const sp = clamp((v - 6.5) / 8.5, 0, 1), on = clamp(globalThis.__LUCIA_SMEAR ?? (MODEL === 6 ? 0.6 : 1), 0, 2) * envU.uStage.value;   // modelo 6: más fina, y nada con la cámara por detrás (le tapaba la espalda)
         body.smear(on * sd * (0.20 + 0.40 * sp) * (v > 6 ? 1 : 0), 0.30 + 1.0 * sp);
       }
-      room?.update(f, { lite, slope: slope.deg, v, phase, P, feet: body.feetIn(invActor), gateFlash, actor, colNow, colNext, front, frontW: 3.2, burst, tick: f.reducedMotion ? 0 : tick, body,
+      room?.update(f, { lite, refl: REFL.has(shot.name) ? 1 : 0, slope: slope.deg, v, phase, P, feet: body.feetIn(invActor), gateFlash, actor, colNow, colNext, front, frontW: 3.2, burst, tick: f.reducedMotion ? 0 : tick, body,
         dim: 1 - rest.k * (0.70 - (f.reducedMotion ? 0 : 0.09 * Math.sin(f.time * 1.35) * (1 - chg)) - 0.56 * chg * chg), party: f.reducedMotion ? 0 : Math.min(1, rest.party * 3) });
     },
     event(type, data) {
@@ -969,7 +990,7 @@ export async function createTheme(ctx) {
       else if (type === 'shot') { askShot(String(data?.name || ''), Number(data?.hold) || 6, !!data?.now); }
       else if (type === 'cadence') { cad.spm = Number(data?.spm) || 0; cad.at = inst._time; }
       else if (type === 'seek') { cheer.t = 99; spd.t = 9; voice = null; cdHold = 0; auto.t = 9; lift.t = 9; lift.next = 10; colInit = false; colHold = 0; front = 99; }
-      else if (type === 'finish') { post.pulse(0.06, 2.5); gateFlash = 1; rest.party = 1; if (!shot.rm) askShot('final', 16, true, 7.0); lift.t = 9; lift.dur = 0; cheer.t = 0; }   // ¡hecho!: «¡sí!», te aplaude y te señala
+      else if (type === 'finish') { post.pulse(0.06, 2.5); gateFlash = 1; rest.party = 1; if (!shot.rm) askShot('final', 16, true, 7.0); lift.t = 9; lift.dur = 0; cheer.t = 0; }   // ¡hecho!: «¡sí!», puño al pecho con dos latidos, y te señala
       room?.event?.(type, data);
     },
     dispose() { room?.dispose?.(); },

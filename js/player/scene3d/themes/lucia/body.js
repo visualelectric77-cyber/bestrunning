@@ -344,7 +344,7 @@ void main() {
     float ln = (1.0 - smoothstep(0.010 + 0.006 * hs, 0.026 + 0.010 * hs, abs(p.y - yl))) * ends * gap;
     scr += ln * (0.50 + 0.22 * sin(uTime * 1.3) + 0.45 * hs) * quiet * (1.0 - uBlink * (1.0 - hs)) * (1.0 - uV3);
     // (modelo nuevo) OJOS de almendra llenos de luz, algo rasgados, sin iris ni pupila (elegidos por Nacho el 6 dic): parpadean,
-    // contenta se arquean en media luna y con el esfuerzo se entornan; rubor y, en silencio, una sonrisa pequeña.
+    // contenta se arquean en media luna y con el esfuerzo se entornan; en silencio, una sonrisa pequeña.
     // Medidas en los «píxeles» del boceto (512 × 320 sobre la máscara).
     vec3 eyeC = vec3(0.0);
     if (uV3 > 0.5) {
@@ -359,10 +359,9 @@ void main() {
       float eye = ins * (0.62 + 0.38 * clamp((rr.y + 10.0) / 31.0, 0.0, 1.0));
       eye = max(eye, max(seg(e, vec2(40.0, 6.0), vec2(54.0, 10.0), 2.6), seg(e, vec2(54.0, 10.0), vec2(66.0, 20.0), 2.2)) * 0.9);     // pestaña
       float show = (1.0 - uDigitK) * (1.0 - uSpdK);
-      float bl = exp(-((e.x - 12.0) * (e.x - 12.0)) / 1156.0 - ((P.y + 50.0) * (P.y + 50.0)) / 169.0);
       float mx = clamp(P.x / 15.0, -1.0, 1.0);
       float mouth = (1.0 - smoothstep(1.6, 3.2, abs(P.y - (-64.0 - 6.0 * (1.0 - mx * mx))))) * step(abs(P.x), 15.0) * (1.0 - uTalk);
-      eyeC = (vec3(1.0, 0.97, 0.92) * (eye * 1.45 + mouth * 1.1) + vec3(1.0, 0.42, 0.52) * bl * 0.34) * show;
+      eyeC = vec3(1.0, 0.97, 0.92) * (eye * 1.45 + mouth * 1.1) * show;      // sin rubor (Nacho, 7 dic: «en pantalla no se aprecia y se ve raro»)
     }
     // hablando: ondas de voz (barras simétricas, más altas en el centro, que siguen el volumen real)
     float cyb = mix(cy, EYE_Y - 0.41, uV3), kb = mix(1.0, 2.4, uV3);      // modelo nuevo: la voz sale por la boca, más pequeña
@@ -775,7 +774,7 @@ export async function createBody(ctx, { base, ENV, U, model = 5 }) {
     if (runState == null) runState = v > 6.4; else if (!runState && v > 6.6) runState = true; else if (runState && v < 6.2) runState = false;
     runK += ((runState ? 1 : 0) - runK) * (1 - Math.exp(-(s.dt || 0.016) * 9));
     const w = sstep(0.25, 2.2, v), r1 = runK, r2 = sstep(8.8, 13.2, v);
-    const amp = 0.52 + 0.36 * sstep(7.0, 12.5, v);       // trote suave = zancada corta; se abre al acelerar
+    const amp = (0.52 + 0.36 * sstep(7.0, 12.5, v)) * (s.vary ?? 1);       // trote suave = zancada corta; se abre al acelerar (s.vary: cada zancada, un pelo distinta)
     const ampT = 0.22 + 0.06 * sstep(8.0, 12.0, v);      // el pecho gira poco (los clips lo retuercen ±40°)
     tIdle += s.dt;
     const wIdle = 1 - w, wWalk = w * (1 - r1), wJog = w * r1 * (1 - r2), wSpr = w * r1 * r2;
