@@ -3,7 +3,7 @@
 // de minutos: aquí sale la lista que se ofrece, de 5 en 5, para el día que no sabes si tendrás 45, 50, 60 o menos.
 // No cambia qué clases elige el plan (eso sigue saliendo de `durations`): solo lo que TÚ puedes pedir.
 import { getTemplate } from './templates.js';
-import { setDayOverride } from './planner.js';
+import { alternativesFor, setDayOverride } from './planner.js';
 import { parseWorkoutId } from './generator.js';
 
 export const DURATION_STEP = 5;
@@ -27,6 +27,62 @@ export function durationChoices(templateId, current = 0) {
   const cur = Math.round(Number(current) || 0);
   if (cur > 0) out.add(cur);
   return [...out].sort((a, b) => a - b);
+}
+
+/** «Tengo más tiempo» llega siempre hasta aquí. */
+export const MORE_MAX = 60;
+
+/**
+ * «Tengo más tiempo»: de 5 en 5 min por encima de lo que toca y siempre hasta 60. Mientras tu clase dé para ello es la
+ * misma; si no llega (hay clases de 30 o 45 como mucho), la más parecida que sí: mismo tipo y la intensidad más cercana.
+ * → [{ minutes, templateId, title, same }] · [] en descanso, test, carrera o clase hecha, y si ya dura 60.
+ */
+export function moreTimeOptions(state, day) {
+  if (!canMoreTime(day)) return [];
+  const w = day.workout;
+  const tpl = getTemplate(day.templateId);
+  const cur = minutesNow(day);
+  const own = new Set(durationChoices(day.templateId, cur));
+  const out = [];
+  let other = null;
+  for (let m = Math.max(30, Math.floor(cur / DURATION_STEP) * DURATION_STEP + DURATION_STEP); m <= MORE_MAX; m += DURATION_STEP) {
+    if (own.has(m)) {
+      out.push({ minutes: m, templateId: day.templateId, title: w.title, same: true });
+      continue;
+    }
+    // La misma sustituta para todos los minutos que falten: se busca una que llegue a 60
+    if (!other) other = closestLong(state, day, tpl);
+    if (other) out.push({ minutes: m, templateId: other.templateId, title: other.title, same: false });
+  }
+  return out;
+}
+
+const minutesNow = (day) => Math.round(Number(day.workout?.minutes) || Number(day.workout?.totalSec) / 60 || Number(day.minutes) || 0);
+
+/** ¿Se puede alargar este día? (sin construir clases: lo pregunta Hoy cada vez que se pinta) */
+export function canMoreTime(day) {
+  const w = day?.workout;
+  if (!w || !day.date || day.kind === 'rest' || day.kind === 'test' || w.isTest || day.race || day.status === 'done') return false;
+  const cur = minutesNow(day);
+  return !!getTemplate(day.templateId) && cur > 0 && cur <= MORE_MAX - DURATION_STEP;
+}
+
+const rank = (t) => ({ easy: 1, moderate: 2, hard: 3 })[t?.intensity] || 2;
+
+function closestLong(state, day, tpl) {
+  const plan = { ...(state.plan || {}) };
+  plan.overrides = { ...(plan.overrides || {}), [day.date]: { templateId: day.templateId, minutes: MORE_MAX } };
+  const alts = alternativesFor({ ...state, plan }, day.date, 200);
+  const cost = (a) => (a.category === tpl.category ? 0 : 10) + 3 * Math.abs(rank(getTemplate(a.templateId)) - rank(tpl));
+  return alts.filter((a) => durationChoices(a.templateId).includes(MORE_MAX)).reduce((best, a) => (!best || cost(a) < cost(best) ? a : best), null);
+}
+
+/** Aplica una opción de moreTimeOptions al día. */
+export function applyMoreTime(draft, day, opt) {
+  if (!opt || !(opt.minutes > 0)) return false;
+  if (opt.same) return setDayMinutes(draft, day, opt.minutes);
+  setDayOverride(draft, day.date, { templateId: opt.templateId, minutes: opt.minutes });
+  return true;
 }
 
 /**

@@ -2,7 +2,7 @@
 //   1) Duración a mano: cualquier clase del plan se puede pedir de 5 en 5 min (js/training/duration-choices.js).
 //   2) Test VAM sin techo: los escalones siguen hasta el tope de la cinta; ya no se acaba solo en «VAM esperada + 2».
 // Uso: node tools/test-duracion-y-test.mjs   (sale con código ≠ 0 si algo falla)
-import { durationChoices, setDayMinutes, LONG_FLOOR } from '../js/training/duration-choices.js';
+import { durationChoices, setDayMinutes, canMoreTime, moreTimeOptions, applyMoreTime, LONG_FLOOR } from '../js/training/duration-choices.js';
 import { TEMPLATES, getTemplate } from '../js/training/templates.js';
 import { buildWorkout, summarizeSegments } from '../js/training/generator.js';
 import { planDay, planWeek } from '../js/training/planner.js';
@@ -121,6 +121,39 @@ section('Cambiar a mano los minutos de un día del plan', () => {
   const d2 = structuredClone(st);
   ok(setDayMinutes(d2, thu, 0) === false && setDayMinutes(d2, null, 30) === false && setDayMinutes(d2, { date: thu.date }, 30) === false, 'sin minutos, sin día o sin clase: no hace nada');
   ok(!d2.plan.overrides[thu.date], 'y no deja rastro');
+});
+
+section('«Tengo más tiempo»: cualquier clase del plan llega a 60', () => {
+  const st = mkState();
+  const date = '2026-10-06';                               // un martes corto
+  let swapped = 0;
+  for (const t of TEMPLATES) {
+    if (t.category === 'test' || t.event || t.requiresIncline) continue;
+    const s = structuredClone(st);
+    const lo = Math.min(...t.durations);
+    s.plan.overrides[date] = { templateId: t.id, minutes: lo };
+    const day = planDay(s, date);
+    const opts = moreTimeOptions(s, day);
+    if (lo >= 60) { ok(opts.length === 0 && !canMoreTime(day), `${t.id}: ya dura 60, no ofrece más`); continue; }
+    ok(canMoreTime(day) && opts.at(-1)?.minutes === 60, `${t.id}: llega a 60`);
+    ok(opts.every((o, i) => o.minutes > lo && (!i || o.minutes === opts[i - 1].minutes + 5)), `${t.id}: de 5 en 5 y siempre más que ahora`);
+    const last = opts.at(-1);
+    if (!last.same) {
+      swapped++;
+      ok(getTemplate(last.templateId).category === t.category, `${t.id}: la sustituta es del mismo tipo (${last.templateId})`);
+      const twin = TEMPLATES.some((x) => x.category === t.category && x.intensity === t.intensity && !x.event && !x.requiresIncline && Math.max(...x.durations) >= 60 && x.durations.length > 1);
+      ok(!twin || getTemplate(last.templateId).intensity === t.intensity, `${t.id}: y de la misma intensidad (${last.templateId})`);
+    }
+    const draft = structuredClone(s);
+    ok(applyMoreTime(draft, day, last), `${t.id}: se aplica`);
+    const d = planDay(draft, date);
+    ok(d.workout?.totalSec === 3600 && d.templateId === last.templateId && d.isOverride, `${t.id}: el plan da 60 min de ${last.templateId}`);
+  }
+  ok(swapped > 5, `${swapped} clases cortas cambian por una parecida`);
+  const rest = planDay(st, '2026-10-04');
+  ok(rest.kind === 'rest' && !canMoreTime(rest) && moreTimeOptions(st, rest).length === 0, 'en descanso no se ofrece');
+  const tst = structuredClone(st); tst.plan.overrides[date] = { templateId: 'test-vam' };
+  ok(!canMoreTime(planDay(tst, date)), 'en un test tampoco');
 });
 
 section('«Ritmo de carrera» conserva su velocidad objetivo al cambiar la duración', () => {

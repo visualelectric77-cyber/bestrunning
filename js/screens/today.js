@@ -17,7 +17,7 @@ import {
   todayKey, addDays, mondayOf, parseKey, daysBetween, weekdayOf, fmt, esc, capitalize, hashStr, round1,
 } from '../core/utils.js';
 import {
-  openSwapSheet, seasonOf, seasonLine, seasonChips, sessionsOn, sessionRow, ensureSeasonStyles, eventIntro, altItem, chooseDuration,
+  openSwapSheet, seasonOf, seasonLine, seasonChips, sessionsOn, sessionRow, ensureSeasonStyles, eventIntro, altItem, chooseDuration, chooseMoreTime,
 } from './plan.js';
 import { eventOn } from '../training/season.js';
 import { goalStatus, fmtGoalTime, paceText } from '../training/goal.js';
@@ -27,7 +27,7 @@ import { dayState, planFix, applyFix, undoFix, fixOn } from '../training/day-fix
 import { BONUS_MINUTES, bonusOffer, bonusPick } from '../training/bonus.js';
 import { diagMark } from '../core/diag.js';
 import { syncFocus } from '../training/focus-sync.js';
-import { durationChoices } from '../training/duration-choices.js';
+import { durationChoices, canMoreTime } from '../training/duration-choices.js';
 import { cachedHealthMetrics, fetchHealthMetrics, syncPlanDays } from '../integrations/ai.js';
 
 const INSTALL_KEY = 'br.td.installDismissed';
@@ -169,6 +169,8 @@ function trainHero(day, state, today, animate) {
     w.estKcal ? metaNum(fmt.int(w.estKcal), 'kcal') : '',
   ].filter(Boolean).join('<span class="td-meta__sep" aria-hidden="true">·</span>');
   const goLabel = missed ? 'Hacerla ahora' : 'Empezar';
+  // «Tengo más tiempo» (festivos…): hoy o cualquier día que venga, siempre hasta 60 min aunque tu clase no llegue
+  const canMore = day.date >= today && safe(() => canMoreTime(day), false);
   // Cabecera con la foto de su categoría (cada tipo de clase la suya), que se acerca muy despacio, y velo inferior:
   // el título blanco siempre legible; el perfil, debajo. Sin vídeo: no debe tocar la sesión de audio del iPhone.
   return `<article class="card td-hero td-hero--photo${animate ? ' td-hero--in' : ''}">
@@ -189,6 +191,7 @@ function trainHero(day, state, today, animate) {
       <button type="button" class="btn btn--secondary btn--lg td-view" data-href="${detail}">Ver clase</button>
       <button type="button" class="btn-icon td-swap" data-swap="${day.date}" aria-label="Cambiar clase o moverla a otro día">${icon('shuffle', 20)}</button>
     </div>
+    ${canMore ? `<button type="button" class="btn btn--secondary btn--block td-more-time" data-more-time="${day.date}">${icon('timer', 18)}<span>Tengo más tiempo</span></button>` : ''}
   </article>`;
 }
 
@@ -703,6 +706,13 @@ export function mount(el) {
       haptic('light');
       const d = safe(() => planDay(getState(), dur.dataset.dur), null);
       if (d?.workout) chooseDuration(d);
+      return;
+    }
+    const more = e.target.closest('[data-more-time]');
+    if (more) {
+      haptic('light');
+      const d = safe(() => planDay(getState(), more.dataset.moreTime), null);
+      if (d?.workout) chooseMoreTime(d);
       return;
     }
     const swap = e.target.closest('[data-swap]');

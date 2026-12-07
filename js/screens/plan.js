@@ -26,7 +26,7 @@ import {
   todayKey, addDays, mondayOf, parseKey, daysBetween, weekdayOf, fmt, esc, capitalize, hashStr, makeRng,
 } from '../core/utils.js';
 import { focusView } from '../training/focus.js';
-import { durationChoices, setDayMinutes } from '../training/duration-choices.js';
+import { durationChoices, setDayMinutes, canMoreTime, moreTimeOptions, applyMoreTime } from '../training/duration-choices.js';
 import { loadCatalog, worldEligible } from '../training/route-class.js';
 
 const MORE_SVG =
@@ -968,6 +968,29 @@ export async function chooseDuration(day) {
   toast(`${capitalize(dayName(day.date))}: ${v} min`, { icon: 'timer' });
 }
 
+/** «Tengo más tiempo»: hasta 60 min siempre, cualquier día; si tu clase no llega, dice por cuál la cambia. La usan Plan y Hoy. */
+export async function chooseMoreTime(day) {
+  const opts = safe(() => moreTimeOptions(getState(), day), []);
+  if (!opts.length) return;
+  const i = await actionSheet({
+    title: `¿Cuánto tiempo tienes ${dayWhen(day.date)}?`,
+    options: opts.map((o, n) => ({ label: o.same ? `${o.minutes} min` : `${o.minutes} min · ${o.title}`, value: String(n), icon: o.same ? 'timer' : 'shuffle' })),
+  });
+  const o = i == null ? null : opts[Number(i)];
+  if (!o) return;
+  setState((d) => {
+    applyMoreTime(d, day, o);
+  });
+  haptic('success');
+  toast(`${capitalize(dayName(day.date))}: ${o.same ? '' : `${o.title}, `}${o.minutes} min`, { icon: 'timer', kind: 'success' });
+}
+
+/** «hoy», «mañana» o «el jueves» */
+function dayWhen(key) {
+  const rel = fmt.relativeDay(key);
+  return rel === 'Hoy' || rel === 'Mañana' ? rel.toLowerCase() : `el ${fmt.weekdayName(weekdayOf(key))}`;
+}
+
 async function chooseMoveTarget(day, onSwap) {
   const state = getState();
   const monday = mondayOf(day.date);
@@ -1042,6 +1065,7 @@ async function openDayMenu(date, onSwap) {
   } else {
     if (w && day.kind !== 'rest') opts.push({ label: 'Ver clase', value: 'view', icon: 'eye' });
     opts.push({ label: day.kind === 'rest' ? 'Entrenar este día' : 'Cambiar clase', value: 'change', icon: 'shuffle' });
+    if (date >= todayKey() && safe(() => canMoreTime(day), false)) opts.push({ label: 'Tengo más tiempo', value: 'more', icon: 'plus' });
     if (w && day.kind !== 'rest' && !w.isTest) opts.push({ label: 'Duración…', value: 'duration', icon: 'timer' });
     if (w && day.kind !== 'rest' && worldEligible(w) && loadCatalog().length) {
       const r = routeOfDay(state, date);
@@ -1066,6 +1090,9 @@ async function openDayMenu(date, onSwap) {
       break;
     case 'change':
       openSwapSheet(date);
+      break;
+    case 'more':
+      chooseMoreTime(day);
       break;
     case 'duration':
       chooseDuration(day);
