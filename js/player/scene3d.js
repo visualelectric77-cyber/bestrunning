@@ -55,7 +55,7 @@
 //     movimiento reducido. Pistas opcionales del escenario: inst.director = { enabled, scale (≈ altura de ojo en u),
 //     maxDown, orbit, punch, shots: { sprint, recovery } } o inst.director = false.
 //   · Post: ctx.post.set({ toneMapping:'aces'|'agx', exposure≤1, bloomStrength≤0,6, bloomThreshold≥0,85,
-//     bloomRadius≤0,45, vignette≤0,45, saturation }) y ctx.post.pulse(±0,1) para momentos. Límites impuestos.
+//     bloomRadius≤0,45, vignette≤0,45, saturation, fxaa, sharp (pantalla nativa, ver SHARP_RUNG) }) y ctx.post.pulse(±0,1) para momentos. Límites impuestos.
 //   · PROHIBIDO (§15.2): destellos, ráfagas, rayos, chispas, explosiones, confeti, warp, aberración llamativa,
 //     máscaras/desenfoques del HUD. Momentos = cambio gradual del acento, ritmo, una línea fina que pasa una vez,
 //     tipografía sobria, exposición ±10 %.
@@ -131,7 +131,12 @@ const RUNGS = [
   { q: 0, s: 1, name: 'eco' }, { q: 1, s: 1, name: 'low' },
   { q: 2, s: 0.78, name: 'med·78' }, { q: 2, s: 0.88, name: 'med·88' }, { q: 2, s: 1, name: 'med' },
   { q: 3, s: 1, name: 'high' },
+  // solo escenarios con `sharp` (post.set({ sharp: 1 })): el lienzo va a los píxeles reales de la pantalla y la escena, por
+  // dentro, sube hasta DPR 2,6 si el móvil llega a 60 sin esfuerzo. Más arriba no se distingue de la nativa y calienta
+  { q: 3, s: 1.15, name: 'nitido·23' }, { q: 3, s: 1.3, name: 'nitido·26' },
 ];
+const SHARP_RUNG = 7;                                   // techo de 'auto' con `sharp`
+const SHARP_KEY = 'ritmup.3d.sharp';                    // el peldaño que aguantó la última vez: la siguiente clase empieza ahí
 const RUNG_OF_LEVEL = [0, 1, 4, 5];
 // Escenarios caros en fragmento (Neón, Carrera) o con follaje de recorte alfa (Bosque, Navidad: el discard anula el
 // descarte de píxeles ocultos de las GPU de Apple). En pantallas táctiles 'auto' no pasa de 'med' con ellos: 'high'
@@ -201,7 +206,7 @@ export async function createScene3D(canvas, {
   if (quality === 'off') return noopController();
   const wk = workout?.segments?.length ? workout : fallbackWorkout(levels);
   const snap = snapshot && typeof snapshot === 'object'
-    ? { width: Math.max(16, Math.round(Number(snapshot.width) || 440)), height: Math.max(16, Math.round(Number(snapshot.height) || 956)), dpr: clamp(Number(snapshot.dpr) || 2, 0.5, 3) }
+    ? { width: Math.max(16, Math.round(Number(snapshot.width) || 440)), height: Math.max(16, Math.round(Number(snapshot.height) || 956)), dpr: clamp(Number(snapshot.dpr) || 2, 0.5, 3), inner: Number(snapshot.inner) || 0 }
     : null;
 
   const renderer = new THREE.WebGLRenderer({
@@ -294,7 +299,12 @@ export async function createScene3D(canvas, {
   // Tamaño
   let width = 1;
   let height = 1;
-  let dprNow = 1;
+  let dprNow = 1;    // resolución a la que se pinta la escena
+  let outDpr = 1;    // la del lienzo: la misma, salvo con `sharp` (los píxeles reales de la pantalla)
+  let sharpLost = 0;                         // `sharp` apagado: el móvil no llegaba (o va ahorrando). 1 = vuelve tras un minuto a 60 · 2 = ya no vuelve en la clase
+  let sharpDrops = 0;
+  const sharpFails = RUNGS.map(() => 0);     // dos intentos por peldaño nítido y clase: no sube y baja todo el rato
+  const sharpOn = () => !sharpLost && Q.level >= 2 && (theme?.ctx?._postSettings?.sharp ?? 0) > 0.5;
   let aspect = 1;
   const size = { width: 1, height: 1, aspect: 1, dpr: 1 };
 
@@ -561,6 +571,12 @@ export async function createScene3D(canvas, {
     camera.add(ctx.cameraRoot);
     theme = { id: entry.id, inst, ctx, meta: mod.meta || { id: entry.id, name: entry.name, description: entry.description } };
     themeErr = 0;
+    if (dprScale > 1 && !sharpOn()) dprScale = 1;
+    else if (sharpOn() && qMode === 'auto' && !snap && rungNow() === 5) {
+      let r = 5; try { r = clamp(Math.round(Number(localStorage.getItem(SHARP_KEY)) || 5), 5, SHARP_RUNG); } catch { r = 5; }
+      dprScale = RUNGS[r].s;
+    }
+    resize();
     bindPace();
     try { director.setTheme(entry.id, inst); } catch { /* el director es opcional */ }
     callTheme('resize', { width, height, aspect, dpr: dprNow });
@@ -575,15 +591,21 @@ export async function createScene3D(canvas, {
     const w = snap ? snap.width : Math.max(1, Math.round(canvas.clientWidth || canvas.width || 1));
     const h = snap ? snap.height : Math.max(1, Math.round(canvas.clientHeight || canvas.height || 1));
     const devDpr = snap ? snap.dpr : typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
-    const dpr = Math.round(Math.min(devDpr, snap ? 2 : Q.dpr * dprScale, 2) * 100) / 100;
-    if (!force && w === width && h === height && dpr === dprNow) return;
+    const sharp = sharpOn(), cap = sharp ? 3 : 2;
+    const dpr = Math.round(Math.min(devDpr, snap ? (sharp && snap.inner) || 2 : Q.dpr * dprScale, cap) * 100) / 100;
+    const out = sharp ? Math.max(dpr, Math.min(devDpr, 3)) : dpr;
+    if (!force && w === width && h === height && dpr === dprNow && out === outDpr) return;
+    const canvasSame = !force && w === width && h === height && out === outDpr;      // con `sharp`, al cambiar la resolución interna el lienzo no se toca
+    outDpr = out;
     width = w;
     height = h;
     dprNow = dpr;
     aspect = w / h;
     size.width = w; size.height = h; size.aspect = aspect; size.dpr = dpr;
-    renderer.setPixelRatio(dpr);
-    renderer.setSize(w, h, false);
+    if (!canvasSame) {
+      renderer.setPixelRatio(out);
+      renderer.setSize(w, h, false);
+    }
     post.setSize(w, h, dpr);
     layout.setSize(w, h, tv);
     layout.update();
@@ -605,7 +627,7 @@ export async function createScene3D(canvas, {
     return i < 0 ? RUNG_OF_LEVEL[qIndex] : i;
   };
   /** Techo de 'auto': 'med' con los escenarios caros en pantallas táctiles, 'high' en el resto. */
-  const rungCeil = (id = theme?.id) => (touch && HEAVY_THEMES.has(id) ? 4 : 5);
+  const rungCeil = (id = theme?.id) => (touch && HEAVY_THEMES.has(id) ? 4 : sharpOn() ? SHARP_RUNG : 5);
 
   /** Pasa a otro peldaño de RUNGS: solo resolución si el nivel no cambia (el escenario no se entera). */
   function setRung(r) {
@@ -616,7 +638,7 @@ export async function createScene3D(canvas, {
     if (qLog.length > 4) qLog.shift();
     dprScale = R.s;
     if (R.q !== qIndex) { applyQuality(R.q); return; }
-    resize(true);
+    resize(!sharpOn());
     lastQChange = nowMs();
     resetQualityWindow();
   }
@@ -877,6 +899,7 @@ export async function createScene3D(canvas, {
     if (theme) {
       applyRigFacade(rig, theme.ctx.rig);
       post.set(theme.ctx._postSettings);
+      if (!sharpOn()) post.set({ sharp: 0 });
       try { director.apply(F, rig.target, tl, dt, now); } catch { director.snap(); }
       // sensación de velocidad: unos grados más de FOV a velocidad alta (sigue la rampa de la cinta; el muelle del rig
       // lo suaviza). El horizonte no se mueve: la cámara va nivelada y el encuadre lo fija el desplazamiento de lente
@@ -902,38 +925,78 @@ export async function createScene3D(canvas, {
     }
   }
 
+  let sharpSaved = -1;
+  function saveSharp(r) {
+    if (r === sharpSaved) return;
+    sharpSaved = r;
+    try { localStorage.setItem(SHARP_KEY, String(Math.max(5, r))); } catch { /* sin memoria: empezará en 'high' */ }
+  }
+
+  function dropSharp() {
+    sharpLost = ++sharpDrops > 1 ? 2 : 1;
+    saveSharp(5);
+    qLog.push(`sin nitidez ${fmtClock(localT)}`);
+    if (qLog.length > 4) qLog.shift();
+    resize(true);
+    lastQChange = nowMs();
+    resetQualityWindow();
+  }
+
   function adaptQuality(now, frameDt, cost) {
     if (now < warmUntil) return;
     fpsFrames++;
     fpsTime += frameDt;
     costSum += cost;
     if (frameDt > 0.0295 && frameDt < 0.0375) cadence33++;
-    if (fpsTime < 2) return;
+    if (fpsTime < (rungNow() > 5 ? 1 : 2)) return;      // en los peldaños nítidos se vigila de cerca: si uno no llega, baja al segundo
     fps = fpsFrames / fpsTime;
     costAvg = costSum / fpsFrames;
     // rAF limitado a 30 fps por el sistema (modo de bajo consumo / térmico leve) con holgura: cadencia regular de
     // ~33 ms y poco coste por fotograma ⇒ NO es sobrecarga: se mantienen DPR y bloom (bajar no daría ni un fps más)
     throttled = Q.fps > 30 && fps > 26 && fps < 34.5 && cadence33 >= fpsFrames * 0.75 && costAvg < 9;
     resetQualityWindow();
-    if (qMode !== 'auto' || snap || throttled) return;
     const since = (now - lastQChange) / 1000;
     const r = rungNow();
+    // con `sharp`, 30 fps clavados también pueden ser la GPU que no llega por poco, o el móvil caliente o ahorrando: la
+    // nitidez cede primero (a 'high' y, si sigue, fuera)
+    if (throttled && qMode === 'auto' && !snap && sharpOn() && since > 1) {
+      if (r > 5) { sharpFails[r] = 2; saveSharp(5); setRung(5); } else if (since > 10) dropSharp();
+      return;
+    }
+    if (qMode !== 'auto' || snap || throttled) return;
     const fail = () => {
       blockMs[r] = Math.min(480000, blockMs[r] ? blockMs[r] * 2 : 45000);
       blockedUntil[r] = now + blockMs[r];
       qDrops++;
     };
+    if (r > 5) {
+      if (fps < 56 && since > 1) {
+        fail();
+        blockedUntil[r] = ++sharpFails[r] > 1 ? Infinity : now + 120000;
+        saveSharp(r - 1);
+        setRung(fps < 45 ? 5 : r - 1);
+        return;
+      }
+      if (since > 20) saveSharp(r);
+    }
+    // un bache corto no deja sin nitidez toda la clase: una segunda oportunidad, desde 'high' y con un minuto estable
+    if (sharpLost === 1 && r === 5 && fps > 58.5 && since > 60) {
+      sharpLost = 0;
+      if (sharpOn()) { resize(true); lastQChange = now; resetQualityWindow(); return; }
+    }
+    // emergencia: ni con la escena a 1,6 (o menos) llega ⇒ sobra el pase final a DPR 3. Vuelve al camino normal del motor
+    if (fps < 50 && r <= 4 && since > 3 && sharpOn()) { qDrops++; dropSharp(); return; }
     if (fps < 50 && r > 1 && since > 3) {
       // muy por debajo (< 42 fps) ⇒ dos peldaños de golpe; y se salta el peldaño que no cambiaría el DPR (pantalla
       // de DPR bajo): no se pierden 5 s en un escalón que no da ni un fps
       let to = fps < 42 ? r - 2 : r - 1;
       const devDpr = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
-      while (to > 1 && RUNGS[to].q === qIndex && Math.min(devDpr, Q.dpr * RUNGS[to].s, 2) >= dprNow - 0.01) to--;
+      while (to > 1 && RUNGS[to].q === qIndex && Math.min(devDpr, Q.dpr * RUNGS[to].s, sharpOn() ? 3 : 2) >= dprNow - 0.01) to--;
       fail();
       setRung(Math.max(1, to));
     } else if (fps < 38 && r === 1 && since > 4) { fail(); setRung(0); }
     else if (r === 0 && fps >= 28.5 && costAvg < 6 && since > 20 && now >= blockedUntil[1]) setRung(1);
-    else if (r > 0 && r < rungCeil() && fps > 58.5 && since > 12 && now >= blockedUntil[r + 1]) setRung(r + 1);
+    else if (r > 0 && r < rungCeil() && fps > 58.5 && since > (r >= 5 ? 6 : 12) && now >= blockedUntil[r + 1] && !(r >= 5 && sharpFails[r + 1] > 1)) setRung(r + 1);
   }
 
   function renderFrame(dt, now) {
@@ -1220,7 +1283,7 @@ export async function createScene3D(canvas, {
 
     getInfo() {
       return {
-        fps: Math.round(fps), quality: Q.name, mode: qMode, level: qIndex, dpr: dprNow, theme: theme?.id ?? null,
+        fps: Math.round(fps), quality: Q.name, mode: qMode, level: qIndex, dpr: dprNow, outDpr, theme: theme?.id ?? null,
         cost: +costAvg.toFixed(2), throttled, running, parked,
         rung: RUNGS[rungNow()].name, dprScale, ceil: RUNGS[rungCeil()].name, drops: qDrops, qLog: qLog.slice(),
         devDpr: typeof devicePixelRatio === 'number' ? devicePixelRatio : 1, width, height,

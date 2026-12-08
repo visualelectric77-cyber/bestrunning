@@ -889,7 +889,7 @@ const LAB_LUCIA_KEY = 'ritmup.lucia.modelo';
 const labLuciaOn = () => safe(() => localStorage.getItem(LAB_LUCIA_KEY) === '6', false);
 function labHtml() {
   return group('Laboratorio', `${rrHtml()}${toggleRow('st-lab-lucia', 'Lucía nueva (beta)',
-    'Actívalo y empieza una clase: Lucía corre frente a ti con su cuerpo nuevo de cobre, en una sala con focos de verdad y un suelo que la refleja; en el pecho lleva tu pulso. La primera vez tarda unos segundos en cargar', labLuciaOn())}
+    'Actívalo y empieza una clase: Lucía corre frente a ti con su armadura blanca y el movimiento de una corredora de verdad, en una nave industrial; en el pecho lleva tu pulso. La primera vez descarga unos 11 MB: hazlo con wifi', labLuciaOn())}
     ${toggleRow('st-lab-breath', 'Guía de respiración (beta)',
     'Actívalo y empieza una clase: la coach te dice cómo respirar en cada tramo, acompasado con tus pasos (por ejemplo, coge aire en tres pasos y suéltalo en dos), y un punto late a ese ritmo en la pantalla. El reloj no mide la respiración: es una guía de técnica, no una pauta médica', labBreathOn())}
     ${toggleRow('st-lab-costa', 'Costa nuevo (beta)',

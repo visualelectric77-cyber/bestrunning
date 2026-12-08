@@ -70,6 +70,11 @@ Texturas y cielo: los de Neón, Costa y Bosque (CC0, ver arriba). El público y 
 - Animaciones (reposo, hablar, andar, trote, sprint): «Universal Animation Library», **Quaternius**, CC0 — https://quaternius.com/packs/universalanimationlibrary.html
 - La conversión a androide (carcasa, juntas, máscara, pecho con marcador de pulso, pelo, zapatillas), la sala y la cinta son propias
   (`tools/lucia-lab/`). `voz.json` es la envolvente de volumen de los clips del pack de voz `audio/packs/lucia/` (no contiene audio).
+- Lucía nueva (beta, Perfil › Laboratorio): manos (en `lucia7.bin`) de **MakeHuman**, CC0 — http://www.makehumancommunity.org ·
+  carrera y marcha (`carrera.bin`, `andar.bin`): capturas de corredoras en cinta de **Riglet et al. (2024)**, figshare 25592865, CC0 ·
+  final (`final.bin`): **CMU Graphics Lab Motion Capture Database**, http://mocap.cs.cmu.edu (uso libre; financiada por la NSF, EIA-0196217)
+- La nave (`nave-1/`): puente grúa, conductos, tuberías, lámparas, cables, chapa y hormigón de **Poly Haven**, CC0 — https://polyhaven.com.
+  La construye y hornea `tools/lucia-lab/salas/hornear-nave.py`
 
 ## Costa nuevo · paseo a la hora dorada (`assets/world/paseo/`, beta en Perfil › Laboratorio)
 

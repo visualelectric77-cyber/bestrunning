@@ -1982,8 +1982,9 @@ export function mount(el, { params = {}, query = {} } = {}) {
     st.n++; st.sum += fps;
     if (fps < st.min) st.min = fps;
     if (fps < 45) st.low++;
-    if (i.quality && i.quality !== st.q) { if (st.q) st.changes++; st.q = i.quality; }
-    st.dpr = Number(i.dpr) || 0; st.theme = i.theme || '';
+    const q = i.rung || i.quality;      // el peldaño distingue las resoluciones de un mismo nivel («nitido·26», «high»…)
+    if (q && q !== st.q) { if (st.q) st.changes++; st.q = q; }
+    st.dpr = Number(i.dpr) || 0; st.out = Number(i.outDpr) || st.dpr; st.theme = i.theme || '';
   }
   function sceneFpsReport() {
     const st = cache.fpsSt;
@@ -1991,7 +1992,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     st.done = true;
     diagMark('escena', {
       mundo: st.theme || '?', fps: Math.round(st.sum / st.n), min: Math.round(st.min), bajo45: `${Math.round((st.low / st.n) * 100)}%`,
-      calidad: st.q || '?', cambios: st.changes, dpr: st.dpr,
+      calidad: st.q || '?', cambios: st.changes, dpr: st.dpr, salida: st.out,
     });
   }
 

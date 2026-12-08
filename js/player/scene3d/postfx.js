@@ -4,7 +4,10 @@
 // tramado de 1/255 contra las bandas de los degradados oscuros. Opcional (`fxaa`, lo pide cada escenario): suavizado de
 // bordes FXAA dentro de ese mismo pase final, para siluetas claras sobre fondo oscuro (el motor pinta como mucho a DPR 2
 // y sin MSAA; en un iPhone de DPR 3 los bordes de un personaje se ven en escalera). No es un desenfoque: solo actúa
-// donde hay un borde con contraste.
+// donde hay un borde con contraste. Opcional (`sharp`, lo pide cada escenario): PANTALLA NATIVA. El lienzo va a los píxeles reales
+// del móvil (DPR 3) y la escena se pinta por dentro a la resolución que aguante; primero se suavizan los bordes a esa
+// resolución y el pase final la amplía con un filtro bicúbico nítido (Catmull-Rom acotado por los vecinos: sin halos) en
+// vez de la ampliación lineal del navegador, que lo emborronaba todo.
 // PROHIBIDO aquí (§15.2, §15.3): máscaras o desenfoques por zonas (nada de recortar el fondo detrás del HUD),
 // destellos de pantalla, aberración cromática, rayos, líneas de warp. Los límites se imponen al fijar los parámetros:
 // ningún escenario puede saltárselos.
@@ -17,16 +20,16 @@ import { clamp } from './util.js';
 /** Límites duros de la dirección de arte (§15.1). */
 export const POST_LIMITS = Object.freeze({
   exposure: [0.35, 1.0], bloomStrength: [0, 0.6], bloomThreshold: [0.85, 4], bloomRadius: [0, 0.45],
-  vignette: [0, 0.45], saturation: [0, 1.15], fxaa: [0, 1], pulse: 0.1,
+  vignette: [0, 0.45], saturation: [0, 1.15], fxaa: [0, 1], sharp: [0, 1], pulse: 0.1,
 });
 
 export const POST_DEFAULTS = Object.freeze({
   toneMapping: 'aces', exposure: 0.9, bloomStrength: 0.32, bloomThreshold: 0.9, bloomRadius: 0.18, vignette: 0.22,
-  saturation: 1, fxaa: 0,
+  saturation: 1, fxaa: 0, sharp: 0,
 });
 
 const TM_KEYS = ['aces', 'agx', 'neutral'];
-const NUM_KEYS = ['exposure', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'vignette', 'saturation', 'fxaa'];
+const NUM_KEYS = ['exposure', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'vignette', 'saturation', 'fxaa', 'sharp'];
 
 /** Copia en `dst` los ajustes válidos de `o`, siempre dentro de POST_LIMITS. Devuelve dst. */
 export function sanitizePost(dst, o) {
@@ -39,6 +42,43 @@ export function sanitizePost(dst, o) {
   return dst;
 }
 
+/** FXAA (variante corta de T. Lottes) sobre HDR lineal: ver el comentario del pase final. */
+const FXAA_GLSL = /* glsl */ `
+const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
+vec3 fxTm(vec2 uv) { vec3 c = clamp(texture2D(tDiffuse, uv).rgb, 0.0, 64.0); return c / (1.0 + dot(c, LUM)); }
+float fxL(vec3 c) { return sqrt(dot(c, LUM)); }
+vec3 fxaaC(vec2 uv) {      // devuelve el color COMPRIMIDO (Reinhard reversible)
+  vec3 m = fxTm(uv);
+  vec3 nw = fxTm(uv + vec2(-1.0, -1.0) * uTexel), ne = fxTm(uv + vec2(1.0, -1.0) * uTexel);
+  vec3 sw = fxTm(uv + vec2(-1.0, 1.0) * uTexel), se = fxTm(uv + vec2(1.0, 1.0) * uTexel);
+  float lM = fxL(m), lNW = fxL(nw), lNE = fxL(ne), lSW = fxL(sw), lSE = fxL(se);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+  float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  vec3 res = m;
+  if (lMax - lMin > max(0.04, lMax * 0.125)) {
+    vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+    float red = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+    dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + red), -8.0, 8.0) * uTexel;
+    vec3 a = 0.5 * (fxTm(uv + dir * (1.0 / 3.0 - 0.5)) + fxTm(uv + dir * (2.0 / 3.0 - 0.5)));
+    vec3 b = a * 0.5 + 0.25 * (fxTm(uv - dir * 0.5) + fxTm(uv + dir * 0.5));
+    float lB = fxL(b);
+    res = (lB < lMin || lB > lMax) ? a : b;
+  }
+  return res;
+}`;
+const VS = /* glsl */ `
+varying vec2 vUv;
+void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+/** `sharp`, paso 1: bordes suavizados a la resolución interna; sale comprimido y en raíz (≈ perceptual), listo para ampliar. */
+const EDGES = {
+  name: 'SharpEdges',
+  uniforms: { tDiffuse: { value: null }, uTexel: { value: null }, uAA: { value: 1 } },
+  vertexShader: VS,
+  fragmentShader: /* glsl */ `
+uniform sampler2D tDiffuse; uniform vec2 uTexel; uniform float uAA; varying vec2 vUv;${FXAA_GLSL}
+void main() { gl_FragColor = vec4(sqrt(max(uAA > 0.5 ? fxaaC(vUv) : fxTm(vUv), 0.0)), 1.0); }`,
+};
+
 const FINAL = {
   name: 'SoberFinal',
   uniforms: {
@@ -49,6 +89,8 @@ const FINAL = {
     uSeed: { value: 0 },
     uAA: { value: 0 },
     uTexel: { value: null },   // 1 / (ancho, alto) del búfer en píxeles reales (lo pone createPost)
+    tEdges: { value: null },   // `sharp`, paso 2: la imagen de EDGES
+    uSharp: { value: 0 },
   },
   vertexShader: /* glsl */ `
 varying vec2 vUv;
@@ -82,9 +124,23 @@ vec3 fxaa(vec2 uv) {
   }
   return res / max(1.0 - dot(res, LUM), 0.015);
 }
+uniform sampler2D tEdges; uniform float uSharp;
+// Catmull-Rom en 5 lecturas (las esquinas pesan casi nada), acotado entre los cuatro píxeles vecinos con un pelo de margen
+vec3 upscale(vec2 uv) {
+  vec2 px = uv / uTexel, c = floor(px - 0.5) + 0.5, f = px - c;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2, t0 = (c - 1.0) * uTexel, t3 = (c + 2.0) * uTexel, t12 = (c + w2 / w12) * uTexel;
+  vec4 s = vec4(texture2D(tEdges, vec2(t12.x, t0.y)).rgb, 1.0) * (w12.x * w0.y) + vec4(texture2D(tEdges, vec2(t0.x, t12.y)).rgb, 1.0) * (w0.x * w12.y)
+    + vec4(texture2D(tEdges, t12).rgb, 1.0) * (w12.x * w12.y) + vec4(texture2D(tEdges, vec2(t3.x, t12.y)).rgb, 1.0) * (w3.x * w12.y) + vec4(texture2D(tEdges, vec2(t12.x, t3.y)).rgb, 1.0) * (w12.x * w3.y);
+  ivec2 i = ivec2(c), m = textureSize(tEdges, 0) - 1;
+  vec3 a = texelFetch(tEdges, clamp(i, ivec2(0), m), 0).rgb, b = texelFetch(tEdges, clamp(i + ivec2(1, 0), ivec2(0), m), 0).rgb, d = texelFetch(tEdges, clamp(i + ivec2(0, 1), ivec2(0), m), 0).rgb, e = texelFetch(tEdges, clamp(i + 1, ivec2(0), m), 0).rgb;
+  vec3 lo = min(min(a, b), min(d, e)), hi = max(max(a, b), max(d, e)), mg = (hi - lo) * 0.10;
+  vec3 r = clamp(s.rgb / s.a, max(lo - mg, 0.0), hi + mg); r *= r;
+  return r / max(1.0 - dot(r, LUM), 0.015);
+}
 float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 void main() {
-  vec3 col = uAA > 0.5 ? fxaa(vUv) : clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 64.0);
+  vec3 col = uSharp > 0.5 ? upscale(vUv) : uAA > 0.5 ? fxaa(vUv) : clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 64.0);
   float l = dot(col, LUM);
   col = max(mix(vec3(l), col, uSat), 0.0);
   // viñeta sutil y redonda respecto al lado corto (no es una máscara: es la caída óptica de una lente)
@@ -106,6 +162,8 @@ export function createPost(THREE, renderer, scene, camera) {
   let composer = null;
   let bloom = null;
   let final = null;
+  let edges = null;    // pase y destino de `sharp`: solo existen mientras un escenario lo pide
+  let edgesRT = null;
   let bloomScale = 0.5;
   let bloomOn = true;
   let samples = 0;
@@ -123,7 +181,7 @@ export function createPost(THREE, renderer, scene, camera) {
     const rp = new RenderPass(scene, camera);
     bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), cur.bloomStrength, cur.bloomRadius, cur.bloomThreshold);
     const origSetSize = bloom.setSize.bind(bloom);
-    bloom.setSize = (bw, bh) => origSetSize(Math.max(32, Math.round(bw * bloomScale)), Math.max(32, Math.round(bh * bloomScale)));
+    bloom.setSize = (bw, bh) => { const k = bloomScale * Math.min(1, 2 / Math.max(1, dpr)); origSetSize(Math.max(32, Math.round(bw * k)), Math.max(32, Math.round(bh * k))); };      // por encima de DPR 2 el resplandor no crece (es suave: no se nota y no cuesta)
     bloom.enabled = bloomOn;
     // red de seguridad: un valor desorbitado (Inf de un escenario) no puede inundar la pantalla a través del bloom
     try {
@@ -141,8 +199,34 @@ export function createPost(THREE, renderer, scene, camera) {
     composer.setSize(w, h);
   }
 
+  /** Paso 1 de `sharp`: de la escena (ya con bloom) a edgesRT. Va justo antes del pase final, dentro del composer. */
+  function buildEdges() {
+    edges = new ShaderPass(EDGES);
+    edges.needsSwap = false;
+    edges.uniforms.uTexel.value = new THREE.Vector2(1, 1);
+    edgesRT = new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    edges.render = (rn, wb, rb) => {
+      if (edgesRT.width !== rb.width || edgesRT.height !== rb.height) edgesRT.setSize(rb.width, rb.height);
+      edges.uniforms.tDiffuse.value = rb.texture;
+      rn.setRenderTarget(edgesRT);
+      edges._fsQuad.render(rn);
+    };
+    composer.insertPass(edges, composer.passes.indexOf(final));
+  }
+
+  function dropEdges() {
+    if (!edges) return;
+    composer?.removePass(edges);
+    edges.dispose();
+    edgesRT.dispose();
+    if (final) final.uniforms.tEdges.value = null;
+    edges = null;
+    edgesRT = null;
+  }
+
   function teardown() {
     if (!composer) return;
+    dropEdges();
     for (const p of composer.passes) p.dispose?.();
     composer.renderTarget1.dispose();
     composer.renderTarget2.dispose();
@@ -184,7 +268,7 @@ export function createPost(THREE, renderer, scene, camera) {
     /** Libera los render targets (pausa larga en segundo plano); configure() los recrea. */
     release() { teardown(); },
     /** Tras recuperar un contexto WebGL perdido: suelta las referencias sin borrar objetos del contexto viejo. */
-    forget() { composer = null; bloom = null; final = null; },
+    forget() { composer = null; bloom = null; final = null; edges = null; edgesRT = null; },
     setSize(cw, ch, pr) {
       w = cw; h = ch; dpr = pr;
       if (composer) { composer.setPixelRatio(pr); composer.setSize(cw, ch); }
@@ -208,7 +292,12 @@ export function createPost(THREE, renderer, scene, camera) {
       seed = (seed + 17.17) % 1000;
       u.uSeed.value = seed;
       u.uAA.value = cur.fxaa > 0.5 ? 1 : 0;
-      u.uTexel.value.set(1 / Math.max(1, Math.round(w * dpr)), 1 / Math.max(1, Math.round(h * dpr)));
+      const sharp = cur.sharp > 0.5;
+      if (sharp && !edges) buildEdges(); else if (!sharp && edges) dropEdges();
+      u.uSharp.value = sharp ? 1 : 0;
+      const rt = composer.readBuffer;
+      u.uTexel.value.set(1 / Math.max(1, sharp ? rt.width : Math.round(w * dpr)), 1 / Math.max(1, sharp ? rt.height : Math.round(h * dpr)));
+      if (sharp) { u.tEdges.value = edgesRT.texture; edges.uniforms.uTexel.value.copy(u.uTexel.value); edges.uniforms.uAA.value = u.uAA.value; }
       composer.render(dt);
     },
     dispose() { teardown(); },

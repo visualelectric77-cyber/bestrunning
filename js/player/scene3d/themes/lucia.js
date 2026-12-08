@@ -206,7 +206,28 @@ async function loadBin(THREE, url) {
   return { geo: g, head };
 }
 
+/** «Lucía nueva (beta)», en un grupo aparte. null si falla o tarda más de 25 s: se limpia lo suyo (la descarga sigue y queda guardada para la próxima). */
+async function nueva(ctx) {
+  const { THREE } = ctx, g = new THREE.Group(), bg = ctx.scene.background, c = Object.create(ctx, { root: { value: g } });
+  const limpia = () => g.traverse((o) => { o.geometry?.dispose?.(); for (const m of [o.material].flat()) m?.dispose?.(); });
+  let tarde = false, reloj = 0;
+  const p = import('./lucia2.js').then((m) => m.createTheme(c)).then((t) => { if (!tarde) return t; try { t?.dispose?.(); } catch { /* nada */ } limpia(); return null; });
+  try {
+    const t = await Promise.race([p, new Promise((_, no) => { reloj = setTimeout(() => no(new Error('tarda demasiado')), 25000); })]);
+    ctx.root.add(g);
+    return t;
+  } catch (e) {
+    tarde = true; p.catch(limpia); limpia();
+    ctx.scene.background = bg; ctx.post.set({ sharp: 0 });
+    console.warn('lucia: va la de siempre;', e?.message || e);
+    return null;
+  } finally { clearTimeout(reloj); }
+}
+
 export async function createTheme(ctx) {
+  // «Lucía nueva (beta)»: su cuerpo, su carrera capturada y la nave van en módulos aparte (lucia2.js). Si algo no llega (cobertura), sigue la de siempre
+  let beta = false; try { beta = Number(globalThis.__LUCIA_MODEL ?? (globalThis.localStorage?.getItem('ritmup.lucia.modelo') === '6' ? 6 : 5)) === 6; } catch { beta = false; }
+  if (beta) { const t = await nueva(ctx); if (t) return t; }
   const { THREE, root, rig, post, util } = ctx;
   const { clamp, clamp01, damp, smoothstep } = util;
   const B = base();
@@ -235,6 +256,7 @@ export async function createTheme(ctx) {
   // modelo: 5 = la Lucía de siempre · 6 = la nueva (piezas de nácar sobre piel de cobre). Laboratorio: __LUCIA_MODEL; app: interruptor
   // «Lucía nueva (beta)» → localStorage 'ritmup.lucia.modelo' = '6'.
   let MODEL = 5; try { MODEL = Number(globalThis.__LUCIA_MODEL ?? (globalThis.localStorage?.getItem('ritmup.lucia.modelo') === '6' ? 6 : 5)) === 6 ? 6 : 5; } catch { MODEL = 5; }
+  if (beta) MODEL = 5;      // la nueva no ha podido cargar: la de siempre, entera
   const body = await createBody(ctx, { base: B, ENV, U: charU, model: MODEL });
   const actor = new THREE.Group();          // Lucía sobre la banda
   actor.position.set(0, 0.05, BELT_Z);
