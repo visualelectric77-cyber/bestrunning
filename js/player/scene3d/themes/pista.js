@@ -96,6 +96,10 @@ export async function createTheme(ctx, { estadio }) {
   const esCtx = { estadioNight: { value: true }, estadioFinish: { value: true } };      // de noche y con la meta en la cinta
   if (SMALL) esCtx.qualityLevel = { get: () => Math.min(1, ctx.qualityLevel ?? 1) };   // SE: sin el espejo del suelo (otro render de todo)
   const es = await estadio(Object.create(ctx, esCtx));
+  // NITIDEZ (Nacho, 10 dic: «muchos dientes de sierra… quiero que se vea igual de nítido que la Lucía de la nave»): lo mismo
+  // que pide lucia2.js en su nave y aquí se perdía (su post es de mentira): bordes suavizados (fxaa) y pantalla nativa
+  // (sharp: el lienzo a los píxeles reales y la escena hasta DPR 2,6 si llega a 60; si no, la app la quita sola)
+  ctx.post.set({ fxaa: globalThis.__NO_FXAA ? 0 : 1, sharp: globalThis.__LUCIA_SHARP ?? 1 });
   const world = ctx.root.getObjectByName('estadio-world') || ctx.root;
   world.add(lroot);
 
