@@ -2064,6 +2064,11 @@ export function mount(el, { params = {}, query = {} } = {}) {
     try { return localStorage.getItem('ritmup.retransmision') === 'on'; } catch { return false; }
   }
 
+  /** ¿Lucía corre en esta escena? (su mundo, o el Estadio con Lucía): recibe la voz y su final es de cine. */
+  function luciaInScene() {
+    return sceneThemeId === 'lucia' || sceneThemeId === 'estadio-lucia';
+  }
+
   /** Mundo box de las AMRAP (Perfil › Pantalla de entreno › Laboratorio; misma clave que ../screens/settings.js). */
   function boxLabOn() {
     try { return localStorage.getItem('ritmup.box') === 'on'; } catch { return false; }
@@ -2132,7 +2137,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
   function luciaHudOn() {
     try {
       const id = themePick().id;
-      return (id === 'lucia' || (id === 'costa' && costaLabOn())) && !ytLive && visuals.quality !== 'off';
+      // (y el Estadio con Lucía: corre en el centro; con el Modo retransmisión manda su marcador de televisión)
+      return (id === 'lucia' || (id === 'costa' && costaLabOn()) || (id === 'estadio-lucia' && !bcast)) && !ytLive && visuals.quality !== 'off';
     } catch { return false; }
   }
   /** Marcador de Lucía: lo mismo que ve el HUD de siempre (se leen sus textos), y tu pulso para la robot (su avatar). */
@@ -3090,7 +3096,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
         onCue: (cue) => {
           if (cue?.text && !CAP_SKIP.has(cue.kind) && !CAP_NUM.test(cue.text)) mo('caption', cue.text);
           // Mundo Lucía: la robot habla (ondas en la máscara) y gesticula con lo que dice la coach. Solo se le avisa: no toca el audio
-          if (sceneThemeId === 'lucia' && cue && cue.kind !== 'tick' && (cue.clips || cue.text)) sceneEvent('voice', { clips: cue.clips || null, text: cue.text || '', kind: cue.kind });
+          if (luciaInScene() && cue && cue.kind !== 'tick' && (cue.clips || cue.text)) sceneEvent('voice', { clips: cue.clips || null, text: cue.text || '', kind: cue.kind });
           // Vídeo de YouTube en iPhone (no se deja bajar): el aviso de cambio para el vídeo mientras se dice
           if (yt && !muted && YT_HOLD_KINDS.has(cue?.kind) && YT_NO_VOLUME) ytCall('holdForVoice');
         },
@@ -5375,7 +5381,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     releaseWakeLock();
     clearNowPlaying();
     // Plano final sobrio de la escena (~3 s) mientras el rótulo final resume la sesión
-    sceneEvent('finish', { durationMs: sceneThemeId === 'lucia' ? FINISH_LUCIA_MS : FINISH_MS });
+    sceneEvent('finish', { durationMs: luciaInScene() ? FINISH_LUCIA_MS : FINISH_MS });
     stopHead();
     showDone(session);
   }
@@ -5424,7 +5430,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     // El listener llega tarde a propósito: el toque que terminó la sesión no lo salta
     later(() => root?.addEventListener('click', go, { once: true }), 300);
     ov.querySelector('[data-done-go]')?.addEventListener('click', go, { once: true });
-    later(go, scenic ? (sceneThemeId === 'lucia' ? FINISH_LUCIA_MS : FINISH_MS) : FINISH_2D_MS);
+    later(go, scenic ? (luciaInScene() ? FINISH_LUCIA_MS : FINISH_MS) : FINISH_2D_MS);
   }
 
   /** «¡Nuevo récord en esta clase!» si superas la distancia de tu mejor marca (el fantasma). */

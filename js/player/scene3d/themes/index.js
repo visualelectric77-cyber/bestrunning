@@ -21,6 +21,7 @@ export const THEMES = [
   { id: 'bosque', name: 'Bosque', description: 'Un sendero entre abetos altos con niebla de la mañana y haces de luz.', loader: () => import('./bosque.js') },
   { id: 'aurora', name: 'Aurora', description: 'Auroras sobre la noche y un río de luz que fluye a tu ritmo.', loader: () => import('./aurora.js') },
   { id: 'cordillera', name: 'Cordillera', description: 'Tu clase como una cordillera nocturna: cada intervalo, una cumbre.', loader: () => import('./cordillera.js') },
+  { id: 'estadio-lucia', name: 'Estadio con Lucía', description: 'Lucía corre contigo por la pista de un estadio lleno de noche: las pantallas marcan tu tramo y la cuenta atrás, cámaras de retransmisión y la cinta de meta al acabar.', loader: () => import('./estadio.js').then((m) => m.conLucia) },
   { id: 'estadio', name: 'Estadio', description: 'Pista de atletismo de noche con luces de ritmo a tu velocidad.', loader: () => import('./estadio.js') },
   { id: 'ciudad-berlin', name: 'Berlín · final del maratón', description: 'Los últimos 3,4 km del Maratón de Berlín por sus calles reales: Unter den Linden y la Puerta de Brandeburgo hasta la meta.', loader: () => import('./ciudad.js').then((m) => m.berlin) },
   { id: 'ciudad-berlin-10k', name: 'Berlín · últimos 10 km', description: 'Para clases largas: del km 32 a la meta del Maratón de Berlín por el Kurfürstendamm, el KaDeWe, Potsdamer Platz y la Puerta de Brandeburgo.', loader: () => import('./ciudad.js').then((m) => m.berlin10k) },

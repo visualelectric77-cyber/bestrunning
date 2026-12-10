@@ -2,8 +2,8 @@
 // VERSION, BUILD y ASSETS los reescribe tools/precache.mjs. El audio nunca va en el precache: música (br-music) y
 // packs de voz (br-audio) se guardan al usarlos o con «Descargar música para usar sin conexión», y se sirven con
 // soporte de rangos (206), que es lo que pide <audio> en Safari.
-const VERSION = '1.54.0';
-const BUILD = '80a851336b';
+const VERSION = '1.55.0';
+const BUILD = 'e84da74925';
 const SHELL_CACHE = `br-shell-${VERSION}-${BUILD}`;
 const AUDIO_CACHE = 'br-audio';
 const MUSIC_CACHE = 'br-music';
@@ -156,6 +156,15 @@ const ASSETS = /*ASSETS:START*/[
   './js/player/scene3d/themes/paseo/shadow.js',
   './js/player/scene3d/themes/paseo/street.js',
   './js/player/scene3d/themes/paseo/vida.js',
+  './js/player/scene3d/themes/pista.js',
+  './js/player/scene3d/themes/pista/alt.js',
+  './js/player/scene3d/themes/pista/broadcast.js',
+  './js/player/scene3d/themes/pista/campo.js',
+  './js/player/scene3d/themes/pista/crowd.js',
+  './js/player/scene3d/themes/pista/final.js',
+  './js/player/scene3d/themes/pista/jumbo.js',
+  './js/player/scene3d/themes/pista/led.js',
+  './js/player/scene3d/themes/pista/roof.js',
   './js/player/scene3d/themes/tunel.js',
   './js/player/scene3d/themes/vision.js',
   './js/player/scene3d/timeline.js',
@@ -272,6 +281,7 @@ const ASSETS = /*ASSETS:START*/[
   './assets/scenes/costa.jpg',
   './assets/scenes/desierto-poster.jpg',
   './assets/scenes/desierto.jpg',
+  './assets/scenes/estadio-lucia.jpg',
   './assets/scenes/estadio-poster.jpg',
   './assets/scenes/estadio.jpg',
   './assets/scenes/halloween-poster.jpg',

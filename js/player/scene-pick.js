@@ -5,12 +5,12 @@
 /** Valor guardado en visuals.theme cuando el escenario lo elige la clase. */
 export const AUTO_THEME = 'auto';
 /** Escenarios que se ofrecen (mismo orden que Ajustes → Pantalla de entreno). */
-export const SCENE_IDS = ['vision', 'lucia', 'costa', 'neon', 'desierto', 'tunel', 'bosque', 'aurora', 'cordillera', 'estadio', 'ciudad-berlin', 'ciudad-berlin-10k', 'ciudad-madrid', 'blank'];
+export const SCENE_IDS = ['vision', 'lucia', 'estadio-lucia', 'costa', 'neon', 'desierto', 'tunel', 'bosque', 'aurora', 'cordillera', 'estadio', 'ciudad-berlin', 'ciudad-berlin-10k', 'ciudad-madrid', 'blank'];
 /** Respaldo cuando ni la clase ni el usuario deciden. */
 export const BASE_THEME = 'vision';
 
 export const SCENE_NAMES = {
-  vision: 'Modo visión', lucia: 'Lucía',
+  vision: 'Modo visión', lucia: 'Lucía', 'estadio-lucia': 'Estadio con Lucía',
   costa: 'Costa', neon: 'Neón', desierto: 'Desierto', tunel: 'Túnel', bosque: 'Bosque',
   aurora: 'Aurora', cordillera: 'Cordillera', estadio: 'Estadio', blank: 'Grafito',
   'ciudad-berlin': 'Berlín · final del maratón', 'ciudad-berlin-10k': 'Berlín · últimos 10 km', 'ciudad-madrid': 'Madrid · final del maratón',

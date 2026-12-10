@@ -79,6 +79,32 @@ const MOODS = {
   cooldown: { dh: 0.2, fov: -1, light: 0.84, rail: 0.05, plen: 9, pint: 0.75, exp: 0.9 },
 };
 
+/** «Estadio con Lucía» (pista.js) en grupos aparte. null si falla o tarda más de 25 s: se limpia lo suyo y va el de siempre. */
+async function comoElVideo(ctx) {
+  const { THREE } = ctx, g = new THREE.Group(), gc = new THREE.Group();
+  const keep = { bg: ctx.scene.background, fog: ctx.scene.fog, obr: ctx.scene.onBeforeRender };
+  const c = Object.create(ctx, { root: { value: g }, cameraRoot: { value: gc } });
+  const limpia = () => { for (const r of [g, gc]) r.traverse((o) => { o.geometry?.dispose?.(); for (const m of [o.material].flat()) m?.dispose?.(); }); };
+  let tarde = false, reloj = 0;
+  const p = import('./pista.js').then((m) => m.createTheme(c, { estadio: createTheme })).then((t) => { if (!tarde) return t; try { t?.dispose?.(); } catch { /* nada */ } limpia(); return null; });
+  try {
+    const t = await Promise.race([p, new Promise((_, no) => { reloj = setTimeout(() => no(new Error('tarda demasiado')), 25000); })]);
+    ctx.root.add(g); ctx.cameraRoot.add(gc);
+    return t;
+  } catch (e) {
+    tarde = true; p.catch(limpia); limpia();
+    ctx.scene.background = keep.bg; ctx.scene.fog = keep.fog; ctx.scene.onBeforeRender = keep.obr;
+    console.warn('estadio como el vídeo: va el de siempre;', e?.message || e);
+    return null;
+  } finally { clearTimeout(reloj); }
+}
+
+/** «Estadio con Lucía» (mundo propio de la lista, id 'estadio-lucia'): el estadio del vídeo con Lucía corriendo en la calle 2
+ *  (pista.js). Si no llega (descarga, memoria), el Estadio de siempre. */
+export const conLucia = {
+  async createTheme(ctx) { return (await comoElVideo(ctx)) || createTheme(ctx); },
+};
+
 export async function createTheme(ctx) {
   const { THREE, root, camera, rig, post, timeline: tl, util } = ctx;
   const { clamp, clamp01, damp, smoothstep, easeInOutSine, easeOutCubic, easeInOutCubic } = util;
@@ -128,7 +154,7 @@ export async function createTheme(ctx) {
   // MODO RETRANSMISIÓN (beta, Perfil › Laboratorio): estadio de noche con lluvia, luz horneada por baterías, agua y arco
   // de meta (estadio/noche.js). Sin el interruptor, o si faltan sus recursos, el Estadio de siempre.
   let night = null;
-  if (nightOn()) {
+  if (nightOn() || ctx.estadioNight) {
     try { night = await createNight(ctx, { world, ground, stands, lights, sky }); } catch (err) { night = null; console.warn('estadio noche:', err); }
   }
 
@@ -501,7 +527,8 @@ export async function createTheme(ctx) {
   /** σ de la cámara: la clase acaba en SIG_END; el mundo avanza en metros reales. Movimiento reducido: solo rectas. */
   function camSigma(t, rmStraights) {
     const dEnd = sEndM - sigAt(t) - driftErr; // metros hasta el final de la clase
-    const s = SIG_END - dEnd;
+    // «Estadio como el vídeo»: la clase acaba en la cinta de meta, al final de la recta (unos metros después; en solo rectas, justo antes)
+    const s = (ctx.estadioFinish ? (rmStraights ? LS - 0.3 : LS + 4) : SIG_END) - dEnd;
     if (!rmStraights) return s;
     // recorrido "solo rectas": recta de meta y recta opuesta seguidas, con un corte limpio en cada curva
     const L2 = 2 * LS;
