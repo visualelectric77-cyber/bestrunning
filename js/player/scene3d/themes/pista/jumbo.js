@@ -11,7 +11,10 @@ const SW = 40, SH = 17.5;
 
 export async function createJumbo(ctx, world, { lite = 0 } = {}) {
   // app (lite): la pantalla es otro render de la escena entera → en el iPhone, a menos resolución y menos veces por segundo
-  const RW = lite >= 2 ? 512 : lite >= 1 ? 768 : 1152, RH = Math.round(RW * 0.4375), EVERY = lite >= 2 ? 4 : lite >= 1 ? 2 : 1, OW = 1152, OH = 504;   // los rótulos, siempre a 1152 × 504
+  // (setLite() lo cambia en vivo, con la calidad de la app)
+  const sizeOf = (l) => (l >= 3 ? 384 : l >= 2 ? 512 : l >= 1 ? 768 : 1152), everyOf = (l) => (l >= 3 ? 6 : l >= 2 ? 4 : l >= 1 ? 2 : 1);
+  let RW = sizeOf(lite), RH = Math.round(RW * 0.4375), EVERY = everyOf(lite);
+  const OW = 1152, OH = 504;   // los rótulos, siempre a 1152 × 504
   let frameN = 0;
   const { THREE, renderer, scene } = ctx;
   const G = new THREE.Group(); G.name = 'pista-jumbo'; world.add(G);
@@ -84,6 +87,13 @@ void main() {
   return {
     G, cam, look: Wp,
     /** pos: { x, z, tx, tz } de Lucía en el estadio · info: lo del marcador · time · fin */
+    /** l: 0 (entero) … 3 (ahorro): resolución y cada cuántos fotogramas se vuelve a pintar la pantalla. */
+    setLite(l) {
+      EVERY = everyOf(l);
+      const w = sizeOf(l);
+      if (w !== RW) { RW = w; RH = Math.round(w * 0.4375); rt.setSize(RW, RH); }
+      if (l > 0 && rt.samples) { rt.dispose(); rt.samples = 0; }      // sin multimuestreo al aligerar (se rehace al usarse)
+    },
     update(pos, info, time, fin) {
       draw(info, fin);
       const shot = Math.floor(time / 4.5) % 3;

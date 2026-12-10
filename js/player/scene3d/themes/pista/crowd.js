@@ -37,9 +37,14 @@ vec3 fogIt(vec3 c, vec3 w) { float dist = length(w - cameraPosition);
   float fx = dist * uFogD * (uFogBase + (uFogMul - 1.0) * exp(-max(0.5 * (cameraPosition.y + w.y), 0.0) / 28.0));
   return mix(c, uFog, 1.0 - exp(-fx * fx)); }`;
 
+/** Parte del público pintada según lo ligero que vaya (0 = entero … 3 = ahorro). */
+export const FILLS = [1, 0.7, 0.45, 0.3];
+
 export function createCrowd(ctx, world, standU, { lite = 0 } = {}) {
-  // app (lite): en el iPhone la grada entera pesa ~7 M de triángulos → menos gente y cuerpos más sencillos (1: ~55 %, 2: ~35 %)
-  const FILL = lite >= 2 ? 0.45 : lite >= 1 ? 0.7 : 1;
+  // app (lite): en el iPhone la grada entera pesa ~7 M de triángulos → cuerpos más sencillos, y cuánta gente se pinta lo
+  // decide setFill() en vivo (sigue a la calidad de la app): el público va barajado, así que quitar gente vacía la grada
+  // por igual, y su asiento vacío aparece en su sitio
+  const FILL = FILLS[Math.min(3, Math.max(0, lite))];
   const { THREE } = ctx;
   const G = new THREE.Group(); G.name = 'pista-gradas'; world.add(G);
   const r = rng(1210);
@@ -105,19 +110,24 @@ void main() {
         // sector lleno / medio: la zona de meta y la grada baja, más llenas
         const sec = Math.floor(p.uRef / 18) + up * 50, fill = (up ? 0.58 : 0.76) + 0.2 * Math.sin(sec * 12.9898) - 0.1 * (k / N);
         const s = { x: p.x, y, z: p.z, rot, up };
-        if (r() < fill) { if (FILL >= 1 || r() < FILL) people.push(s); else seats.push(s); } else seats.push(s);
+        if (r() < fill) people.push(s); else seats.push(s);
       }
     }
   }
+  // barajado (con su propia semilla: los colores de cada uno no cambian de serie)
+  { const r2 = rng(5507); for (let i = people.length - 1; i > 0; i--) { const j = Math.floor(r2() * (i + 1)); const t = people[i]; people[i] = people[j]; people[j] = t; } }
+  // asientos: los libres y, detrás, los de la gente en orden inverso (quien se quita deja su asiento: im.count crece)
+  const seatsAll = seats.concat(people.slice().reverse());
+  let seatIM = null, peopleIG = null;
 
   // ── asientos libres (instanciados) ──
   {
     const g1 = new THREE.BoxGeometry(0.44, 0.07, 0.4).translate(0, 0.42, 0.05), g2 = new THREE.BoxGeometry(0.44, 0.42, 0.05).translate(0, 0.66, -0.16);
     const geo = mergeBoxes(THREE, [g1, g2]);
     const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const im = new THREE.InstancedMesh(geo, makeLit(THREE, U, false), seats.length);
+    const im = new THREE.InstancedMesh(geo, makeLit(THREE, U, false), seatsAll.length); seatIM = im;
     const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), S = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3(), C = new THREE.Color();
-    seats.forEach((s, i) => {
+    seatsAll.forEach((s, i) => {
       M.compose(P.set(s.x, s.y, s.z), Q.setFromAxisAngle(Y, s.rot), S); im.setMatrixAt(i, M);
       // asientos: gris antracita con sectores naranjas (la marca)
       const sec = Math.floor((Math.atan2(s.z, s.x) + Math.PI) / (Math.PI * 2) * 24);
@@ -152,7 +162,7 @@ void main() {
     });
     ig.setAttribute('iP', new THREE.InstancedBufferAttribute(iP, 4)); ig.setAttribute('iC', new THREE.InstancedBufferAttribute(iC, 3));
     ig.setAttribute('iS', new THREE.InstancedBufferAttribute(iS, 3)); ig.setAttribute('iH', new THREE.InstancedBufferAttribute(iH, 4));
-    ig.instanceCount = n;
+    ig.instanceCount = n; peopleIG = ig;
     const mat = new THREE.ShaderMaterial({
       uniforms: U,
       vertexShader: /* glsl */ `attribute float aPart; attribute vec4 iP; attribute vec3 iC, iS; attribute vec4 iH;
@@ -208,8 +218,16 @@ void main() {
     const m = new THREE.Mesh(ig, mat); m.frustumCulled = false; G.add(m);
   }
 
+  /** k (0..1): parte del público que se pinta. */
+  const setFill = (k) => {
+    const n = people.length, m = Math.round(n * Math.min(1, Math.max(0, k)));
+    if (peopleIG) peopleIG.instanceCount = m;
+    if (seatIM) seatIM.count = seats.length + (n - m);
+  };
+  setFill(FILL);
+
   return {
-    G, U, count: people.length, seats: seats.length,
+    G, U, count: people.length, seats: seats.length, setFill,
     update(time, info, fin) {
       U.uTime.value = time;
       let cheer = info.zone === 'fast' ? 0.35 : 0.14, stand = 0, up = 0;

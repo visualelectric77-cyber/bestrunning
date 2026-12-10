@@ -13,7 +13,7 @@
 import { pathPoint, RC, A, LS, wrapS } from './estadio/track.js';
 import { createFinal } from './pista/final.js';
 import { createLed } from './pista/led.js';
-import { createCrowd } from './pista/crowd.js';
+import { createCrowd, FILLS } from './pista/crowd.js';
 import { createCampo, GROUND_PATCH } from './pista/campo.js';
 import { createJumbo } from './pista/jumbo.js';
 import { createRoof } from './pista/roof.js';
@@ -64,7 +64,17 @@ export async function createTheme(ctx, { estadio }) {
   const sc = ctx.scene;
   // calidad del núcleo: qualityLevel 0 (eco) … 3 (alta). Grada y videomarcadores: enteros en 'high', aligerados en 'med'
   // (lo normal en el iPhone) y a lo justo en 'low'/'eco'
-  const LITE = globalThis.__PISTA_LITE ?? (ctx.quality === 'high' || Number(ctx.qualityLevel) >= 3 ? 0 : Number(ctx.qualityLevel) >= 2 ? 1 : 2);      // (__PISTA_LITE: a mano, para medir)
+  // (y sigue a la calidad EN VIVO: si la app la baja porque no llega a 60 fps, se pinta menos gente y el videomarcador,
+  // más pequeño y menos veces). iPhone SE (pantalla de 4,7″, 375 × 667; Nacho, 10 dic: «en el SE va todo rateado»):
+  // desde el primer fotograma lo ligero y sin el espejo del suelo, sin esperar a que la app baje la calidad
+  // En cualquier móvil (iPhone 18 Pro Max incluido: «se ve todo rateado») como mínimo el escalón 1: el videomarcador vuelve
+  // a pintar TODA la escena (grada de millones de triángulos incluida) y a 1152 con multimuestreo eso no lo aguanta un
+  // móvil a 60 fps; en el Mac, entero
+  const TOUCH = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch { return false; } })();
+  const SMALL = TOUCH && (() => { try { return Math.max(screen.width, screen.height) <= 667; } catch { return false; } })();
+  const liteOf = (lvl, q) => Math.max(SMALL ? 2 : TOUCH ? 1 : 0, q === 'eco' || lvl <= 0 ? 3 : lvl >= 3 ? 0 : lvl >= 2 ? 1 : 2);
+  const LITE = globalThis.__PISTA_LITE ?? liteOf(Number(ctx.qualityLevel ?? 2), ctx.quality);      // (__PISTA_LITE: a mano, para medir)
+  let liteNow = LITE;
 
   // ── Lucía nueva primero, en su propio contexto (su cámara, su postproceso y lo que cuelga de la cámara no se usan) ──
   const pre = { bg: sc.background, fog: sc.fog, obr: sc.onBeforeRender };
@@ -83,7 +93,9 @@ export async function createTheme(ctx, { estadio }) {
   sc.background = pre.bg; sc.fog = pre.fog; sc.onBeforeRender = pre.obr || (() => {});
 
   // ── el estadio (de noche: es el del vídeo) ──
-  const es = await estadio(Object.create(ctx, { estadioNight: { value: true }, estadioFinish: { value: true } }));      // de noche y con la meta en la cinta
+  const esCtx = { estadioNight: { value: true }, estadioFinish: { value: true } };      // de noche y con la meta en la cinta
+  if (SMALL) esCtx.qualityLevel = { get: () => Math.min(1, ctx.qualityLevel ?? 1) };   // SE: sin el espejo del suelo (otro render de todo)
+  const es = await estadio(Object.create(ctx, esCtx));
   const world = ctx.root.getObjectByName('estadio-world') || ctx.root;
   world.add(lroot);
 
@@ -197,6 +209,9 @@ vec3 texNT(sampler2D s, vec2 x, float sd) {
     director: false,
     pista: Object.assign(st, { lite: LITE, quality: ctx.quality }),
     update(f) {
+      // calidad en vivo (la escalera de 'auto' de la app): grada y videomarcador a la par
+      const L = globalThis.__PISTA_LITE ?? liteOf(Number(f.qualityLevel ?? ctx.qualityLevel ?? 2), ctx.quality);
+      if (L !== liteNow) { liteNow = L; st.lite = L; crowd?.setFill(FILLS[Math.min(3, L)]); jumbo?.setLite(L); }
       es.update(f);
       st.kmh = f.visualSpeed > 0 ? Math.pow((f.visualSpeed * Math.pow(10, 0.85)) / 1.35, 1 / 1.85) : 0;
       const sig = G ? G.uSigCam.value : 0; st.sig = sig;

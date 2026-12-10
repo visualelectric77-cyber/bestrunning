@@ -2033,7 +2033,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
     // Ventana 3D activada (laboratorio): la clase va en Modo visión, que es donde existe, aunque en Perfil tengas otro
     // mundo. Se respeta el mundo propio de la clase (test, carrera, especiales) y el que elijas a mano para esta clase
     // Modo retransmisión: la clase va en el Estadio (de noche), salvo mundo propio de la clase o elección a mano
-    if (bcast && r.id !== 'estadio' && (sessionTheme == null || sessionTheme === AUTO_THEME)
+    // (el Estadio con Lucía elegido en Perfil también es un estadio: se queda)
+    if (bcast && r.id !== 'estadio' && r.id !== 'estadio-lucia' && (sessionTheme == null || sessionTheme === AUTO_THEME)
       && resolveTheme(AUTO_THEME, workout).id === 'vision') return { id: 'estadio', auto: true, reason: 'Retransmisión' };
     if (r.id !== 'vision' && headWindowWanted() && (sessionTheme == null || sessionTheme === AUTO_THEME)
       && resolveTheme(AUTO_THEME, workout).id === 'vision') return { id: 'vision', auto: true, reason: 'Ventana 3D' };
@@ -2137,8 +2138,9 @@ export function mount(el, { params = {}, query = {} } = {}) {
   function luciaHudOn() {
     try {
       const id = themePick().id;
-      // (y el Estadio con Lucía: corre en el centro; con el Modo retransmisión manda su marcador de televisión)
-      return (id === 'lucia' || (id === 'costa' && costaLabOn()) || (id === 'estadio-lucia' && !bcast)) && !ytLive && visuals.quality !== 'off';
+      // (y el Estadio con Lucía: corre en el centro, así que lleva SIEMPRE el de Lucía, también con el Modo retransmisión;
+      // Nacho, 10 dic: «quiero el marcador de la nave industrial», no el de televisión)
+      return (id === 'lucia' || (id === 'costa' && costaLabOn()) || id === 'estadio-lucia') && !ytLive && visuals.quality !== 'off';
     } catch { return false; }
   }
   /** Marcador de Lucía: lo mismo que ve el HUD de siempre (se leen sus textos), y tu pulso para la robot (su avatar). */
