@@ -253,7 +253,7 @@ export async function createTheme(ctx) {
   // sala (luz horneada) — se monta en room.js si está el horneado; si no, un suelo y una banda de respaldo
   let room = null;
   try {
-    room = await createRoom(ctx, { base: B, stage, envU, zone, BELT_Z, ENV, nave: NAVE });
+    if (globalThis.__LUCIA_SALA !== 'sin') room = await createRoom(ctx, { base: B, stage, envU, zone, BELT_Z, ENV, nave: NAVE });
   } catch (e) { if (NAVE) throw e; console.warn('lucia: sin sala horneada', e?.message || e); }      // sin la nave no hay Lucía nueva: la app pone la de siempre
   if (!room) {
     const fl = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshBasicMaterial({ color: 0x07080a }));

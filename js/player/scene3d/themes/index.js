@@ -31,6 +31,7 @@ export const THEMES = [
   { id: 'box', name: 'Box', description: 'Una nave de CrossFit al amanecer: pista de tartán, tungsteno y neón del color de tu tramo. El mundo de las AMRAP.', hidden: true, loader: () => import('./box.js') },
   { id: 'nieve', name: 'Navidad', description: 'Un camino nevado entre abetos con guirnaldas, farolillos y nieve cayendo.', hidden: true, loader: () => import('./nieve.js') },
   { id: 'halloween', name: 'Noche de Halloween', description: 'Un camino entre calabazas encendidas bajo la luna llena.', hidden: true, loader: () => import('./halloween.js') },
+  { id: 'plato', name: 'Plató 360', description: 'Lucía corre en el centro de un plató redondo, dentro de una pantalla gigante de 360 grados del color de tu tramo: agua, luz, humo y cámaras que la rodean.', loader: () => import('./plato.js') },
   { id: 'legacy', name: 'Hypertrack v1', description: 'Autopista de neón original (oculta).', hidden: true, loader: () => import('./legacy.js') },
 ];
 

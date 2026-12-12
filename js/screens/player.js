@@ -2030,6 +2030,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
     const r = resolveTheme(visuals.theme, workout, sessionTheme);
     // Mundo box (laboratorio): la clase con AMRAP va en el box, salvo que elijas otro mundo a mano para esta clase
     if (boxWanted() && r.id !== 'box') return { id: 'box', auto: true, reason: 'AMRAP' };
+    // El Plató 360 elegido (en Perfil o en Preparación) manda sobre los interruptores del laboratorio que vienen debajo
+    if (r.id === 'plato') return r;
     // Ventana 3D activada (laboratorio): la clase va en Modo visión, que es donde existe, aunque en Perfil tengas otro
     // mundo. Se respeta el mundo propio de la clase (test, carrera, especiales) y el que elijas a mano para esta clase
     // Modo retransmisión: la clase va en el Estadio (de noche), salvo mundo propio de la clase o elección a mano
@@ -2067,7 +2069,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   /** ¿Lucía corre en esta escena? (su mundo, o el Estadio con Lucía): recibe la voz y su final es de cine. */
   function luciaInScene() {
-    return sceneThemeId === 'lucia' || sceneThemeId === 'estadio-lucia';
+    return sceneThemeId === 'lucia' || sceneThemeId === 'estadio-lucia' || sceneThemeId === 'plato';
   }
 
   /** Mundo box de las AMRAP (Perfil › Pantalla de entreno › Laboratorio; misma clave que ../screens/settings.js). */
@@ -2140,7 +2142,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
       const id = themePick().id;
       // (y el Estadio con Lucía: corre en el centro, así que lleva SIEMPRE el de Lucía, también con el Modo retransmisión;
       // Nacho, 10 dic: «quiero el marcador de la nave industrial», no el de televisión)
-      return (id === 'lucia' || (id === 'costa' && costaLabOn()) || id === 'estadio-lucia') && !ytLive && visuals.quality !== 'off';
+      return (id === 'lucia' || (id === 'costa' && costaLabOn()) || id === 'estadio-lucia' || id === 'plato') && !ytLive && visuals.quality !== 'off';
     } catch { return false; }
   }
   /** Marcador de Lucía: lo mismo que ve el HUD de siempre (se leen sus textos), y tu pulso para la robot (su avatar). */

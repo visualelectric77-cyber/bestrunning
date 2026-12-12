@@ -2,8 +2,8 @@
 // VERSION, BUILD y ASSETS los reescribe tools/precache.mjs. El audio nunca va en el precache: música (br-music) y
 // packs de voz (br-audio) se guardan al usarlos o con «Descargar música para usar sin conexión», y se sirven con
 // soporte de rangos (206), que es lo que pide <audio> en Safari.
-const VERSION = '1.55.2';
-const BUILD = '245cafa4cb';
+const VERSION = '1.56.0';
+const BUILD = '251b507870';
 const SHELL_CACHE = `br-shell-${VERSION}-${BUILD}`;
 const AUDIO_CACHE = 'br-audio';
 const MUSIC_CACHE = 'br-music';
@@ -165,6 +165,9 @@ const ASSETS = /*ASSETS:START*/[
   './js/player/scene3d/themes/pista/jumbo.js',
   './js/player/scene3d/themes/pista/led.js',
   './js/player/scene3d/themes/pista/roof.js',
+  './js/player/scene3d/themes/plato.js',
+  './js/player/scene3d/themes/plato/escena.js',
+  './js/player/scene3d/themes/plato/screen.js',
   './js/player/scene3d/themes/tunel.js',
   './js/player/scene3d/themes/vision.js',
   './js/player/scene3d/timeline.js',
@@ -281,6 +284,7 @@ const ASSETS = /*ASSETS:START*/[
   './assets/scenes/costa.jpg',
   './assets/scenes/desierto-poster.jpg',
   './assets/scenes/desierto.jpg',
+  './assets/scenes/estadio-lucia-poster.jpg',
   './assets/scenes/estadio-lucia.jpg',
   './assets/scenes/estadio-poster.jpg',
   './assets/scenes/estadio.jpg',
@@ -292,6 +296,8 @@ const ASSETS = /*ASSETS:START*/[
   './assets/scenes/neon.jpg',
   './assets/scenes/nieve-poster.jpg',
   './assets/scenes/nieve.jpg',
+  './assets/scenes/plato-poster.jpg',
+  './assets/scenes/plato.jpg',
   './assets/scenes/tunel-poster.jpg',
   './assets/scenes/tunel.jpg',
   './assets/scenes/vision-poster.jpg',
