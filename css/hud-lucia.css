@@ -7,7 +7,7 @@
 .pl .lx .num, .pl .lx-data .num { font-family: -apple-system, "SF Pro Display", system-ui, sans-serif; }
 .lx [hidden], .lx-data [hidden] { display: none !important; }
 
-.lx { position: absolute; z-index: 3; left: 16px; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 10px); transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+.lx { position: absolute; z-index: 1; left: 16px; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 10px); transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
 .lx::before { content: ""; position: absolute; z-index: -1; left: -16px; right: -16px; top: calc(-10px - env(safe-area-inset-top, 0px)); bottom: -46px;
   background: linear-gradient(180deg, rgba(0, 0, 0, .68), rgba(0, 0, 0, .42) 70%, rgba(0, 0, 0, 0)); }
 .lx-bar { position: relative; display: flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 11px; background: rgba(10, 10, 12, .64); border: 1px solid rgba(255, 255, 255, .10); overflow: hidden; }
@@ -109,16 +109,21 @@
 .lx-np span { margin-left: 8px; overflow: hidden; text-overflow: ellipsis; }
 
 /* ── En la app (js/screens/player.js) ── */
-/* del marcador de TV solo quedan los botones ± (salen con los controles), en columna a la derecha, en la franja libre */
+/* la placa y su velo van por debajo de los botones (si no, el velo los apagaba) */
+.pl.is-lucia .hud-ctl, .pl.is-lucia .hud-lt { z-index: 2; }
+@media (orientation: portrait) { .pl.is-lucia .hud-lockbar { bottom: 70px; } }      /* el candado, por encima del perfil de la clase */
+/* del marcador de TV solo quedan los botones ±, en columna a la derecha, en la franja libre. (Con :not(.is-box), como la
+   regla del modo retransmisión: si no, ganaba aquella y los mandaba fuera de la pantalla; arreglado el 12 dic) */
 .pl.is-lucia .bc > :not(.bc-adj) { display: none; }
-.pl.is-lucia .bc, .pl.is-lucia.is-ctl .bc { left: auto; right: 12px; top: 46%; width: 0; transform: none; }
-.pl.is-lucia .bc-adj { left: auto; right: 0; top: 0; }
+.pl.is-bcast.is-lucia .bc, .pl.is-bcast.is-lucia.is-ctl .bc { left: auto; right: 12px; top: 46%; width: 0; transform: none; }
+.pl.is-bcast.is-lucia:not(.is-box) .bc-adj, .pl.is-bcast.is-lucia.is-ctl:not(.is-box) .bc-adj { left: auto; right: 0; top: 0; transform: none; }
 /* el perfil de la clase, en una placa baja y redondeada, encima de los datos */
 .pl.is-lucia .bc-prof { left: 16px; right: 16px; bottom: calc(env(safe-area-inset-bottom, 0px) + 56px); }
 .pl.is-lucia .bc-prof__head, .pl.is-lucia .bc-prof__ax { display: none; }
 .pl.is-lucia .bc-prof__body { height: 46px; padding: 6px 10px; border-radius: 12px; background: rgba(10, 10, 12, .64); border: 1px solid rgba(255, 255, 255, .10); }
 /* al tocar, la placa baja bajo los botones de arriba y los datos se apartan */
 .pl.is-lucia.is-ctl .lx { transform: translateY(92px); }
+.pl.is-lucia.is-ctl .lx::before { top: calc(-110px - env(safe-area-inset-top, 0px)); }      /* que el velo siga llegando arriba del todo */
 .pl.is-lucia.is-ctl .lx-data { opacity: 0; }
 /* cuenta atrás (al empezar y al reanudar): abajo sale el panel «Empezamos 3-2-1» con el perfil de la clase; los datos se
    montaban encima */
@@ -127,9 +132,65 @@
 .pl.is-lucia.is-ctl .hud-bugs { transform: translateY(302px); }
 /* plano final de la clase */
 .pl.is-lucia.is-finale .lx, .pl.is-lucia.is-finale .lx-data { display: none; }
-/* apaisado: Lucía corre a la izquierda; el marcador, a la derecha */
+/* ── APAISADO (Nacho, 12 dic: «tapan a Lucía por en medio»): DOS ALAS y el centro libre de arriba abajo. ──
+   A la izquierda, lo que marca la cinta: clase, tramo, VELOCIDAD, lo que queda y lo siguiente; abajo, el perfil.
+   A la derecha, lo tuyo: tiempo, PULSO con su franja; abajo, distancia, respiración y música.
+   Lucía va en el centro del cuadro en todos sus mundos (sin desplazar la lente). */
 @media (orientation: landscape) {
-  .lx { left: auto; width: 44%; }
-  .lx-data { left: auto; width: 44%; }
-  .pl.is-lucia .bc-prof { left: auto; width: 44%; }
+  .pl.is-lucia { --lxw: clamp(190px, 27.5vw, 290px); --lxl: max(18px, env(safe-area-inset-left, 0px)); --lxr: max(18px, env(safe-area-inset-right, 0px)); --lxt: max(14px, env(safe-area-inset-top, 0px)); --lxb: max(14px, calc(env(safe-area-inset-bottom, 0px) - 4px)); }
+  .pl.is-lucia .lx { left: var(--lxl); right: var(--lxr); top: var(--lxt); width: auto; }
+  /* el velo: una sombra por cada lado que se funde sola; nunca un borde */
+  .pl.is-lucia .lx::before, .pl.is-lucia.is-ctl .lx::before { left: calc(-1 * var(--lxl)); right: calc(-1 * var(--lxr)); top: calc(-1 * var(--lxt) - 130px); bottom: auto; height: calc(100vh + 260px);
+    background:
+      linear-gradient(90deg, rgba(0, 0, 0, .74), rgba(0, 0, 0, .60) 38%, rgba(0, 0, 0, .28) 74%, rgba(0, 0, 0, 0)) 0 0 / calc(var(--lxl) + var(--lxw) + 64px) 100% no-repeat,
+      linear-gradient(270deg, rgba(0, 0, 0, .74), rgba(0, 0, 0, .60) 38%, rgba(0, 0, 0, .28) 74%, rgba(0, 0, 0, 0)) 100% 0 / calc(var(--lxr) + var(--lxw) + 64px) 100% no-repeat; }
+  /* ala izquierda */
+  .pl.is-lucia .lx-bar { position: static; width: var(--lxw); height: 18px; padding: 0; border: 0; border-radius: 0; background: none; overflow: visible; text-shadow: 0 1px 10px rgba(0, 0, 0, .6); }
+  .pl.is-lucia .lx-bar b { font-size: 11px; letter-spacing: 1.3px; color: rgba(255, 255, 255, .78); }
+  .pl.is-lucia .lx-bar__seg { font-size: 11px; }
+  .pl.is-lucia .lx-bar__prog { display: none; }
+  .pl.is-lucia .lx .lx-head { display: block; width: var(--lxw); padding: 9px 0 0; }
+  .pl.is-lucia .lx .lx-zone { font-size: 13px; }
+  .pl.is-lucia .lx .lx-row { display: block; width: var(--lxw); padding: 0; }
+  .pl.is-lucia .lx .lx-spdrow { flex-direction: column; align-items: flex-start; gap: 3px; margin-top: 3px; }
+  .pl.is-lucia .lx .lx-spd { font-size: clamp(60px, 17.5vh, 82px); line-height: .95; margin-left: -3px; }
+  .pl.is-lucia .lx .lx-u { flex-direction: row; align-items: baseline; gap: 9px; padding: 0; height: 16px; margin-top: 5px; }
+  .pl.is-lucia .lx .lx-kmh { order: -1; }
+  .pl.is-lucia .lx .lx-r { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-top: 11px; padding-top: 9px; border-top: 1px solid rgba(255, 255, 255, .16); text-align: left; }
+  .pl.is-lucia .lx .lx-left { font-size: 30px; line-height: 1; }
+  .pl.is-lucia .lx[data-cd="1"] .lx-left { font-size: 38px; }
+  .pl.is-lucia .lx .lx-next { flex: 1 0 100%; justify-content: flex-start; margin: 0; font-size: 13.5px; overflow: hidden; }
+  .pl.is-lucia .bc-prof { left: var(--lxl); right: auto; width: var(--lxw); bottom: var(--lxb); }
+  .pl.is-lucia .bc-prof__body { height: 44px; padding: 6px 8px; }
+  /* ala derecha */
+  .pl.is-lucia .lx-bar__el, .pl.is-lucia .lx-bar__rem { position: absolute; top: 0; margin: 0; padding: 0; line-height: 18px; }
+  .pl.is-lucia .lx-bar__rem { right: 0; }
+  .pl.is-lucia .lx-bar__el { right: 64px; }
+  .pl.is-lucia .lx .lx-goal { position: absolute; right: 0; top: 27px; font-size: 12.5px; }
+  .pl.is-lucia .lx .lx-p { position: absolute; right: 0; top: 47px; width: min(var(--lxw), 250px); }
+  .pl.is-lucia .lx .lx-p__main b { font-size: clamp(60px, 17.5vh, 82px); line-height: .95; }
+  .pl.is-lucia .lx .lx-p__bar { margin-top: 10px; height: 7px; }
+  .pl.is-lucia .lx-data { left: auto; right: var(--lxr); width: var(--lxw); bottom: var(--lxb); text-shadow: 0 1px 10px rgba(0, 0, 0, .6); }
+  .pl.is-lucia .lx-nums { flex-wrap: wrap; justify-content: flex-end; gap: 9px 14px; padding: 0; }
+  .pl.is-lucia .lx-br { order: -1; flex: 1 0 100%; justify-content: flex-end; margin: 0; }
+  .pl.is-lucia .lx-np { justify-content: flex-end; padding: 0; }
+  .pl.is-lucia .lx-np span { min-width: 0; }
+  /* la frase de la coach y los rótulos (RÉCORD, MITAD…): en el ala derecha, entre el pulso y los datos */
+  .pl.is-lucia .mo-cap { z-index: 2; position: absolute; grid-area: auto; justify-self: auto; align-self: auto; left: auto; right: var(--lxr); bottom: calc(var(--lxb) + 98px); max-width: var(--lxw); transform: none; translate: none; }
+  .pl.is-lucia .mo-cap__t { text-align: right; text-wrap: wrap; padding: 0 10px; }
+  .pl.is-lucia .hud-bugs { transform: translateY(132px); }
+  .pl.is-lucia.is-ctl .lx { transform: translateY(86px); }
+  /* − y + de la velocidad: en fila, en el ala izquierda, entre lo siguiente y el perfil (al alcance del pulgar) */
+  .pl.is-bcast.is-lucia .bc, .pl.is-bcast.is-lucia.is-ctl .bc { left: var(--lxl); right: auto; top: auto; bottom: calc(var(--lxb) + 64px); width: auto; }
+  .pl.is-bcast.is-lucia.is-ctl .bc { bottom: calc(var(--lxb) + 6px); }
+  .pl.is-bcast.is-lucia:not(.is-box) .bc-adj, .pl.is-bcast.is-lucia.is-ctl:not(.is-box) .bc-adj { position: static; flex-direction: row-reverse; justify-content: flex-end; gap: 12px; }
+  .pl.is-lucia .lx-incl { white-space: nowrap; }
+  .pl.is-lucia .lx .lx-p[data-st="wait"] .lx-p__main b { font-size: 34px; }      /* sin pulso, el guion no puede ser una barra enorme */
+  /* la ficha de «EMPEZAMOS» y la fila de mandos, dentro del ala derecha */
+  .pl.is-lucia.is-cd .hud-lt { justify-self: end; width: max(var(--lxw), 236px); }
+  .pl.is-lucia .hud-ctl { justify-content: flex-end; gap: 7px; }
+  .pl.is-lucia .hud-lockbar { justify-content: flex-end; }
+  /* la ficha del final, en columna en el ala derecha: Lucía saluda en el centro y no se la tapa */
+  .pl.is-lucia .hud-done { left: auto; right: var(--lxr); bottom: var(--lxb); width: max(var(--lxw), 236px); grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "ring txt" "btn btn" "skip skip"; }
 }
+@media (orientation: landscape) and (max-width: 760px) { .pl.is-lucia .lx-pace small { display: none; } }

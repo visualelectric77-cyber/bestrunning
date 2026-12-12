@@ -512,10 +512,10 @@ export async function createTheme(ctx) {
       const up = 0.045 * clamp(globalThis.__LUCIA_FINO ?? 1, 0, 1);
       T.position.set(0, 1.40 + up, 4.05); T.lookAt.set(0, 1.40 + up, 0); T.fov = 29.5; T.shift.set(0, 0);
     } else {
-      // horizontal: Lucía a la izquierda, como una monitora en su vídeo; a la derecha queda sitio para el perfil
+      // horizontal: Lucía en el centro; el marcador, a los lados (css/hud-lucia.css)
       const up = 0.045 * clamp(globalThis.__LUCIA_FINO ?? 1, 0, 1);
       // (v30: más lejos y más baja, para que la consola con el logo entre en el cuadro)
-      T.position.set(0, 1.30 + up, 4.35); T.lookAt.set(0, 1.30 + up, 0); T.fov = 23.5; T.shift.set(-0.42, 0);
+      T.position.set(0, 1.30 + up, 4.35); T.lookAt.set(0, 1.30 + up, 0); T.fov = 23.5; T.shift.set(0, 0);      // (12 dic) centrada: el marcador va en dos alas, una a cada lado
     }
   };
   const camB = { p: new THREE.Vector3(), l: new THREE.Vector3() };
@@ -887,7 +887,7 @@ export async function createTheme(ctx) {
         // para que no se note el bucle. Con «seguir la cabeza» manda tu cabeza y esto se apaga; en pausa también.
         dyn.k = damp(dyn.k, k * (1 - clamp01(hwt)) * (1 - rest.pk) * clamp01(globalThis.__LUCIA_DYN ?? 1), 0.8, dt);
         if (dyn.k > 0.001) {
-          const t = f.time, P = rig.target.position, Lk = rig.target.lookAt, wide = camB.sx ? 0.6 : 1;
+          const t = f.time, P = rig.target.position, Lk = rig.target.lookAt, wide = portrait ? 1 : 0.6;
           const a = (0.105 * Math.sin(t * 0.112) + 0.045 * Math.sin(t * 0.287 + 1.3)) * dyn.k * wide;
           const zf = 0.5 + 0.5 * Math.sin(t * 0.078 - 1.2), sc = 1 - 0.11 * zf * dyn.k * wide;
           const dx = P.x - Lk.x, dz = P.z - Lk.z, ca = Math.cos(a), sa = Math.sin(a);
