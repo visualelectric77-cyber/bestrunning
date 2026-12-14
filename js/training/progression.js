@@ -4,7 +4,7 @@
 // anteriores comparables cuenta como «muy fácil» para ese nivel; > 92 % de la FC máx. sostenido en tramos de
 // correr bloquea las subidas de esa sesión.
 import { vamValidity, vamHoldsLevels } from './vam-assist.js';
-import { isHills } from './hr-model.js';
+import { isHills, buildHrModel, sessionHrOffset } from './hr-model.js';
 import { clamp, todayKey, addDays, daysBetween, weekdayOf, hashStr, makeRng, fmt, parseKey, DAY_MS } from '../core/utils.js';
 import {
   ZONES, LEVEL_KEYS, DEFAULT_LEVELS, enforceLevelOrder, levelsFromVam, vamFromLevels, estimateVo2max, vo2Category, vamNow, VAM_TOL,
@@ -40,6 +40,11 @@ const HR_MIN_LEVEL_SEC = 60;      // segundos con pulso en ese nivel para compar
 const HR_BLOCK_FRAC = 0.92;       // > 92 % de la FC máx. …
 const HR_BLOCK_SEC = 60;          // … sostenido ≥ 60 s en tramos de correr ⇒ no subir
 const HR_LONG_SEC = 35 * 60;      // sesiones largas y cortas no se comparan entre sí (deriva cardiaca)
+const TREND_RECENT_DAYS = 14;     // tendencia aeróbica: tus últimas 2 semanas…
+const TREND_BASE_DAYS = 49;       // … frente a lo normal en ti de las 5 semanas anteriores
+const TREND_MIN_SESSIONS = 3;     // clases recientes con pulso estable que hacen falta
+const TREND_DROP = 4;             // ppm menos a tus velocidades (mediana) ⇒ estás más en forma
+const TREND_GAP_DAYS = 14;        // como mucho una subida por tendencia cada 2 semanas
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -147,6 +152,30 @@ function hrRules(st, session, used) {
     res.block = { sec: run.aboveSec, longest: run.aboveLongest, limit: Math.round(limit), hrMax };
   }
   return res;
+}
+
+/**
+ * Tendencia aeróbica: el pulso de tus últimas 2 semanas frente al que llevabas a las MISMAS velocidades en las 5
+ * anteriores (modelo pulso–velocidad de hr-model.js con esas semanas). Al contrario que hrLevelTrends, no necesita
+ * repetir la velocidad exacta: vale aunque tus velocidades ya hayan subido. Sin cuestas ni tests.
+ * `session` (opcional) es la de hoy, por si aún no está en el historial.
+ * → null o { ppm (mediana, negativo = menos pulso), n (clases recientes), speed (velocidad media comparada), base (clases de referencia) }
+ */
+export function aerobicTrend(state, date, session = null) {
+  const day = date || todayKey();
+  const list = (Array.isArray(state?.history) ? state.history : []).filter((s) => s && typeof s === 'object' && !s.isTest);
+  if (session && !session.isTest && !list.some((s) => s === session || (s.id && s.id === session.id))) list.push(session);
+  const ageOf = (s) => daysBetween(sessionDay(s) || day, day);
+  const base = list.filter((s) => { const d = ageOf(s); return d > TREND_RECENT_DAYS && d <= TREND_BASE_DAYS; });
+  const recent = list.filter((s) => { const d = ageOf(s); return d >= 0 && d <= TREND_RECENT_DAYS; });
+  const model = buildHrModel(base, { now: parseKey(day).getTime() + DAY_MS, windowDays: TREND_BASE_DAYS + 1 });
+  if (!model) return null;
+  const offs = recent.map((s) => sessionHrOffset(s, model)).filter(Boolean);
+  if (offs.length < TREND_MIN_SESSIONS) return null;
+  const v = offs.map((o) => o.ppm).sort((a, b) => a - b);
+  const mid = v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+  const speed = offs.reduce((a, o) => a + o.speed, 0) / offs.length;
+  return { ppm: r1(mid), n: offs.length, speed: r1(speed), base: model.sessions };
 }
 
 /** Aplica la sensación de una sesión a las velocidades. */
@@ -316,6 +345,20 @@ export function applyFeedback(state, session, { feeling, rpe } = {}) {
     }
   }
 
+  // Tendencia aeróbica: si en tus últimas 2 semanas llevas claramente menos pulso a tus velocidades que antes, tus
+  // velocidades de trote y carrera se te han quedado cortas. Sube +0,1 sin esperar al próximo test (como mucho cada 2
+  // semanas, con las mismas esperas y topes que cualquier subida). Nunca tras una clase que costó de más.
+  let trend = null;
+  if (!incomplete && (eff === 'easy' || eff === 'ok' || eff === 'hard') && !hr.block
+    && (!p.lastTrend || daysBetween(p.lastTrend, date) >= TREND_GAP_DAYS)) {
+    try { trend = aerobicTrend(st, date, session); } catch { trend = null; }
+    if (trend && trend.ppm <= -TREND_DROP + 1e-9) {
+      const ks = ['jog', 'run'].filter((k) => canBump(k) && target[k] <= levels0[k]);
+      for (const k of ks) raise(k, STEP, 'trend');
+      if (ks.length) p.lastTrend = date;
+    } else trend = null;
+  }
+
   // Tope de +0,6 km/h por nivel en 28 días
   const windowStart = addDays(date, -CAP_WINDOW_DAYS);
   const capped = [];
@@ -345,7 +388,7 @@ export function applyFeedback(state, session, { feeling, rpe } = {}) {
     levels: out,
     changes,
     progression: p,
-    message: feedbackMessage({ changes, eff, fb, incomplete, reachedEnd, blocked, capped, streakInfo, rng, hr, held }),
+    message: feedbackMessage({ changes, eff, fb, incomplete, reachedEnd, blocked, capped, streakInfo, rng, hr, held, trend }),
     hr: { easy: hr.easy.slice(), blocked: !!hr.block },
   };
 }
@@ -363,7 +406,7 @@ export function sessionReachedEnd(session) {
   return planned > 0 && last >= planned - 15;
 }
 
-function feedbackMessage({ changes, eff, fb, incomplete, reachedEnd = false, blocked, capped, streakInfo, rng, hr = null, held = [] }) {
+function feedbackMessage({ changes, eff, fb, incomplete, reachedEnd = false, blocked, capped, streakInfo, rng, hr = null, held = [], trend = null }) {
   const ups = changes.filter((c) => c.to > c.from && c.reason !== 'order');
   const downs = changes.filter((c) => c.to < c.from);
   const hrUp = ups.find((c) => c.reason === 'hr' && hr?.drops?.[c.level]);
@@ -372,6 +415,12 @@ function feedbackMessage({ changes, eff, fb, incomplete, reachedEnd = false, blo
     const others = ups.filter((c) => c !== hrUp);
     const more = others.length ? ` (y ${listJoin(others.map((c) => `tu ${noun(c.level)} a ${fmt.speed(c.to)}`))})` : '';
     return `¡A ${fmt.speed(t.speed)} km/h tu pulso ha bajado ${Math.round(-t.delta)} ppm respecto a tus últimas sesiones! Subimos tu ${noun(hrUp.level)} a ${fmt.speed(hrUp.to)} km/h${more}: tu corazón está listo.`;
+  }
+  const trendUps = ups.filter((c) => c.reason === 'trend');
+  if (trendUps.length && trend) {
+    const others = ups.filter((c) => c.reason !== 'trend');
+    const more = others.length ? ` (y ${listJoin(others.map((c) => `tu ${noun(c.level)} a ${fmt.speed(c.to)}`))})` : '';
+    return `Estas dos semanas llevas ${Math.round(-trend.ppm)} ppm menos a tus velocidades que antes: estás más en forma. Suben ${listJoin(trendUps.map((c) => `«${label(c.level)}» a ${fmt.speed(c.to)}`))} km/h${more}, sin esperar al test.`;
   }
   if (ups.length) {
     const tail = ups.some((c) => c.reason === 'adjust')

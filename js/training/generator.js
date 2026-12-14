@@ -197,46 +197,79 @@ function expectedTestPart(segs, levels) {
    ('remate-form-focus~20~semilla~100'): la clase se reconstruye igual y `templateId` sigue siendo la plantilla de base
    (análisis, récords y familias no cambian). Si la clase no tiene sitio o ya trae trabajo rápido, se queda como era. */
 export const REMATE_PREFIX = 'remate-';
+/** Nivel del remate: 0 (el de partida) a REMATE_MAX. Sube un punto cada vez que acabas uno bien (planner.js). */
+export const REMATE_MAX = 6;
 const REMATE_KINDS = ['rectas', 'cierre', 'escalera'];
 export const REMATE_NAMES = { rectas: 'Rectas a tope', cierre: 'Cierre a tope', escalera: 'Escalera final' };
+const REMATE_RE = /^remate([1-9])?-(.+)$/;
+/** Prefijo de id de un remate de nivel `level` ('remate-' para el 0, 'remate3-' para el 3). */
+export const rematePrefix = (level = 0) => `remate${Math.max(0, Math.min(REMATE_MAX, Math.round(Number(level) || 0))) || ''}-`;
+/** Plantilla de base y nivel de un id de plantilla con remate ('remate3-form-focus' → { base: 'form-focus', level: 3 }), o null. */
+export function remateOf(templateId) {
+  const id = String(templateId || '');
+  const m = id.match(REMATE_RE);
+  if (!m || getTemplate(id) || !getTemplate(m[2])) return null;
+  return { base: m[2], level: Math.min(REMATE_MAX, Number(m[1]) || 0) };
+}
 /** Plantilla de base de un id de plantilla con remate ('remate-form-focus' → 'form-focus'; si no lo es, null). */
 export function remateBase(templateId) {
-  const id = String(templateId || '');
-  return id.startsWith(REMATE_PREFIX) && !getTemplate(id) && getTemplate(id.slice(REMATE_PREFIX.length)) ? id.slice(REMATE_PREFIX.length) : null;
+  return remateOf(templateId)?.base || null;
 }
-function remateSegs(kind, lv, tm, mins) {
+/** Nivel del remate de una clase hecha (por su workoutId), o null si no llevaba remate. */
+export function remateLevelOfId(workoutIdText) {
+  const r = remateOf(String(workoutIdText || '').split('~')[0]);
+  return r ? r.level : null;
+}
+/* Cómo crece cada remate con el nivel (las frases grabadas no cambian: «veinte segundos cada una», «cuatro minutos
+   subiendo y el último medio minuto a tope», «cuatro escalones… el último a tope»):
+   · rectas: más rectas (5 → 8) y, cada dos niveles, +0,1 km/h
+   · cierre: el último medio minuto más cerca de tu sprint y los minutos de antes, algo más rápidos
+   · escalera: escalones más largos (40 → 70 s) y el último, por encima de tu sprint (+0,1 por nivel, hasta +0,3) */
+function remateSegs(kind, lv, tm, mins, level = 0) {
+  const L = Math.max(0, Math.min(REMATE_MAX, Math.round(Number(level) || 0)));
   const sp = (v) => clampSpeed(round1(v), tm);
   const soft = sp(lv.jog - 0.6);
-  const top = sp(lv.fast + (lv.sprint - lv.fast) * 0.5);
+  const top = sp(lv.fast + (lv.sprint - lv.fast) * Math.min(1, 0.5 + 0.08 * L));
   const seg = (zone, speed, sec, label, cue = '', rep = null) => ({ zone, speed, incline: 0, sec, label, cue, block: 'Remate', ...(rep ? { rep } : {}) });
   const out = [];
   if (kind === 'rectas') {
-    const n = mins >= 30 ? 6 : 5;
+    const n = Math.min(8, Math.max(mins >= 30 ? 6 : 5, 5 + Math.floor((L + 1) / 2)));
+    const v = sp(lv.sprint + 0.1 * Math.floor(L / 2));
     for (let i = 1; i <= n; i++) {
-      out.push(seg('sprint', sp(lv.sprint), 20, 'Recta a tope', i === 1 ? 'Remate: veinte segundos a tope, brazos rápidos' : i === n ? '¡Última! Vacía el depósito' : '', { i, n }));
+      out.push(seg('sprint', v, 20, 'Recta a tope', i === 1 ? 'Remate: veinte segundos a tope, brazos rápidos' : i === n ? '¡Última! Vacía el depósito' : '', { i, n }));
       out.push(seg('jog', soft, 40, 'Trote suave', i === 1 ? 'Suelta y respira: viene otra' : ''));
     }
   } else if (kind === 'cierre') {
-    out.push(seg('run', sp(lv.run), 120, 'Cierre · ritmo', 'Remate: cuatro minutos y cierras fuerte'));
-    out.push(seg('fast', sp(lv.fast), 90, 'Cierre · rápido', 'Más rápido: aguanta la técnica'));
+    const up = 0.1 * Math.floor(L / 2);
+    out.push(seg('run', sp(lv.run + up), 120, 'Cierre · ritmo', 'Remate: cuatro minutos y cierras fuerte'));
+    out.push(seg('fast', sp(lv.fast + up), 90, 'Cierre · rápido', 'Más rápido: aguanta la técnica'));
     out.push(seg('fast', top, 30, 'A tope', 'Treinta segundos a tope: lo que te quede'));
     out.push(seg('jog', soft, 60, 'Suelta', 'Hecho. Suelta el cuerpo'));
   } else {
-    const v = [lv.run, lv.fast, top, lv.sprint - 0.2];
+    const sec = 40 + 5 * L;
+    const v = [lv.run, lv.fast, top, lv.sprint - 0.2 + Math.min(0.5, 0.1 * L)];
     v.forEach((x, i) => {
-      out.push(seg(i === 3 ? 'sprint' : i === 0 ? 'run' : 'fast', sp(x), 40, `Escalón ${i + 1} · remate`, i === 0 ? 'Remate: cuatro escalones, cada uno más rápido' : i === 3 ? 'Último escalón: a tope' : '', { i: i + 1, n: 4 }));
+      out.push(seg(i === 3 ? 'sprint' : i === 0 ? 'run' : 'fast', sp(x), sec, `Escalón ${i + 1} · remate`, i === 0 ? 'Remate: cuatro escalones, cada uno más rápido' : i === 3 ? 'Último escalón: a tope' : '', { i: i + 1, n: 4 }));
       out.push(seg('jog', soft, 40, 'Trote suave'));
     });
   }
   return out;
 }
 /** Mete el remate antes de la vuelta a la calma quitando ese tiempo al trote del final. → { segs, kind } o null. */
-function addRemate(segs, lv, tm, seed, mins) {
+function addRemate(segs, lv, tm, seed, mins, level = 0) {
+  // si el de tu nivel no cabe en la clase, el más alto que quepa
+  for (let L = Math.max(0, Math.min(REMATE_MAX, Math.round(Number(level) || 0))); L >= 0; L--) {
+    const r = addRemateAt(segs, lv, tm, seed, mins, L);
+    if (r) return r;
+  }
+  return null;
+}
+function addRemateAt(segs, lv, tm, seed, mins, level) {
   if (segs.some((s) => s.zone === 'fast' || s.zone === 'sprint' || s.zone === 'walk' || s.amrap || Number(s.stage) > 0)) return null;
   const cdAt = segs.findIndex((s) => s.zone === 'cooldown');
   if (cdAt < 2) return null;
   const kind = REMATE_KINDS[seed % REMATE_KINDS.length];
-  const add = remateSegs(kind, lv, tm, mins);
+  const add = remateSegs(kind, lv, tm, mins, level);
   let need = add.reduce((a, s) => a + s.sec, 0);
   const out = segs.map((s) => ({ ...s }));
   // de atrás adelante, el trote de antes de la vuelta a la calma (nunca el calentamiento) cede su tiempo; ≥ 60 s por tramo
@@ -249,16 +282,23 @@ function addRemate(segs, lv, tm, seed, mins) {
   }
   if (need > 0) return null;
   out.splice(cdAt, 0, ...add);
-  return { segs: out, kind };
+  return { segs: out, kind, level };
+}
+
+function remateNote(rem) {
+  const name = REMATE_NAMES[rem.kind].toLowerCase();
+  if (!rem.level) return `Hoy acaba con remate: ${name}. Lo suave de antes es para llegar con piernas.`;
+  const lvl = rem.level >= REMATE_MAX ? `nivel ${rem.level}, el máximo` : `nivel ${rem.level} de ${REMATE_MAX}`;
+  return `Hoy acaba con remate (${lvl}): ${name}. Sube porque acabaste bien el último. Lo suave de antes es para llegar con piernas.`;
 }
 
 /** Construye la clase completa. Devuelve null si la plantilla no existe. */
 export function buildWorkout(templateId, {
   minutes, levels, seed = 1, loadFactor = 1, hasIncline = false, treadmill, weightKg = 78, weekInCycle = 1, cycleIndex = 0,
-  gen = GEN, remate = false,
+  gen = GEN, remate = false, remateLevel = 0,
 } = {}) {
-  const rb = remateBase(templateId);
-  if (rb) { templateId = rb; remate = true; }
+  const ro = remateOf(templateId);
+  if (ro) { templateId = ro.base; remate = true; remateLevel = ro.level; }
   const t = getTemplate(templateId);
   if (!t) return null;
   const tm = { ...DEFAULT_TREADMILL, ...(treadmill || {}) };
@@ -274,7 +314,7 @@ export function buildWorkout(templateId, {
   let segs = normalizeSegments(t.build(ctx) || [], tm, !!hasIncline);
   if (!segs.length) segs = [{ zone: 'jog', speed: clampSpeed(lv.jog, tm), incline: 0, sec: mins * 60, label: ZONES.jog.name, cue: '' }];
   if (!isTest) segs = fitToDuration(segs, mins * 60);
-  const rem = remate && !isTest && !t.event && t.category !== 'challenge' ? addRemate(segs, lv, tm, sd, mins) : null;
+  const rem = remate && !isTest && !t.event && t.category !== 'challenge' ? addRemate(segs, lv, tm, sd, mins, remateLevel) : null;
   if (rem) segs = rem.segs;
   segs = mergeAdjacent(segs);
   // A tu pulso: trote más suave al final de las clases largas y en las recuperaciones entre arreones (hr-shape.js)
@@ -285,15 +325,15 @@ export function buildWorkout(templateId, {
   // aguantases todos los escalones (el reproductor cuenta siempre con los tramos, no con `totalSec`).
   const sum = summarizeSegments(isTest ? expectedTestPart(segs, lv) : segs, weightKg);
   return {
-    id: (rem ? REMATE_PREFIX : '') + workoutId({ templateId, minutes: mins, seed: sd, loadFactor: load }),
+    id: (rem ? rematePrefix(rem.level) : '') + workoutId({ templateId, minutes: mins, seed: sd, loadFactor: load }),
     templateId,
-    ...(rem ? { remate: { kind: rem.kind, name: REMATE_NAMES[rem.kind] } } : {}),
+    ...(rem ? { remate: { kind: rem.kind, name: REMATE_NAMES[rem.kind], level: rem.level } } : {}),
     title: t.title,
     subtitle: t.subtitle,
     category: t.category,
     focus: t.focus,
     description: t.description,
-    coachNotes: rem ? [`Hoy acaba con remate: ${REMATE_NAMES[rem.kind].toLowerCase()}. Lo suave de antes es para llegar con piernas.`, ...t.coachNotes] : [...t.coachNotes],
+    coachNotes: rem ? [remateNote(rem), ...t.coachNotes] : [...t.coachNotes],
     minutes: mins,
     totalSec: sum.totalSec,
     segments: segs,

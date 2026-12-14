@@ -11,8 +11,8 @@
 // propio bloque: construcción con ritmo de carrera, puesta a punto, semana de carrera (día marcado) y recuperación.
 import { clamp, todayKey, addDays, weekdayOf, mondayOf, daysBetween, weekDates, hashStr, makeRng, roundTo } from '../core/utils.js';
 import { TEMPLATES, getTemplate, templatesFor } from './templates.js';
-import { buildWorkout } from './generator.js';
-import { DEFAULT_LEVELS, isHardEffort, vamNow } from './levels.js';
+import { buildWorkout, remateLevelOfId, REMATE_MAX } from './generator.js';
+import { DEFAULT_LEVELS, isHardEffort, raceVamNow } from './levels.js';
 import { raceSpeedFor } from './race.js';
 import { PACE_ID, PACE_LABEL, paceSeed, paceStage } from './goal-pace.js';
 import {
@@ -886,7 +886,7 @@ function resolveDay(state, dateKey, { ignoreOverride = false } = {}) {
     && w === sch.keyDay && isHardEffort(state?.profile) && allows(getTemplate(PACE_ID), minutes)) {
     const g0 = goalOf(state);
     let vam = null;
-    try { vam = vamNow(state).vam; } catch { vam = null; }
+    try { vam = raceVamNow(state, dateKey).vam; } catch { vam = null; }
     const v = g0 ? raceSpeedFor(g0.distance, { targetSec: g0.targetSec, levels: state?.levels, vam }) : null;
     const stage = paceStage(gwk.buildIndex, gwk.buildWeeks);
     const sd = v ? paceSeed(g0.distance, v, stage) : null;
@@ -966,7 +966,30 @@ function buildFor(state, r) {
     weekInCycle: r.info.weekInCycle,
     cycleIndex: r.info.cycleIndex,
     remate: !!r.remate,
+    remateLevel: r.remate ? remateLevelFor(state, r.date) : 0,
   });
+}
+
+/**
+ * Nivel del remate de un día (generator.js, 0–REMATE_MAX): el del último remate que hiciste antes de ese día, +1 si
+ * lo acabaste bien (muy fácil, cómodo o exigente), igual si acabaste al límite, −1 si no pudiste o lo dejaste a medias.
+ * Sin remates hechos, 0. Solo cuentan los días anteriores: el de hoy no cambia por hacerlo.
+ */
+export function remateLevelFor(state, dateKey) {
+  let last = null;
+  for (const s of Array.isArray(state?.history) ? state.history : []) {
+    const day = String(s?.planDate || s?.dayKey || '');
+    const L = remateLevelOfId(s?.workoutId);
+    if (L == null || !day || day >= dateKey) continue;
+    if (!last || day > last.day || (day === last.day && String(s.startedAt || '') > String(last.s.startedAt || ''))) last = { day, L, s };
+  }
+  if (!last) return 0;
+  const { L, s } = last;
+  const pct = Number(s.completionPct);
+  const half = Number.isFinite(pct) && pct < 0.85;
+  if (s.feeling === 'fail' || half) return Math.max(0, L - 1);
+  if (s.feeling === 'max' || !s.feeling) return L;
+  return Math.min(REMATE_MAX, L + 1);
 }
 
 export function planDay(state, dateKey, now = new Date()) {

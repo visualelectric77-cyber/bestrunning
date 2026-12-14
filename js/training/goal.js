@@ -13,7 +13,7 @@
 // del inicio del plan. Sin objetivo, nada de esto se aplica y el plan queda exactamente igual.
 import { addDays, mondayOf, daysBetween, weekdayOf, fmt } from '../core/utils.js';
 import { predictRaces } from './race-predict.js';
-import { vamFromLevels, vamNow } from './levels.js';
+import { vamFromLevels, raceVamNow } from './levels.js';
 
 export const GOAL_VERSION = 1;
 
@@ -201,7 +201,7 @@ export function fmtGoalTime(sec) {
 
 /**
  * Marca prevista hoy para la distancia ({ fastSec, slowSec, paceSec } o null), con js/training/race-predict.js.
- * `vam`: la de levels.vamNow(state), para que la previsión sea la misma que «Tus marcas estimadas» de Progreso;
+ * `vam`: la de levels.raceVamNow(state), para que la previsión sea la misma que «Tus marcas estimadas» de Progreso;
  * sin ella, la de las velocidades.
  */
 export function predictedFor(distanceKey, levels, vam0 = null) {
@@ -234,7 +234,7 @@ export function goalStatus(state, today, { keepDays = 6 } = {}) {
   if (daysLeft < -keepDays) return null;
   const planStart = isKey(state?.plan?.startDate) ? mondayOf(state.plan.startDate) : null;
   const paceSec = g.targetSec ? Math.round(g.targetSec / dist.km) : null;
-  const predicted = predictedFor(g.distance, state?.levels, vamNow(state).vam);
+  const predicted = predictedFor(g.distance, state?.levels, raceVamNow(state, today).vam);
   return {
     goal: g,
     dist,

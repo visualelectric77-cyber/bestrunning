@@ -8,7 +8,7 @@ import { ACHIEVEMENTS } from '../training/achievements.js';
 import { coachInsight } from '../training/progression.js';
 import { focusView, setFocusDeclined } from '../training/focus.js';
 import { syncFocus } from '../training/focus-sync.js';
-import { ZONES, LEVEL_KEYS, vamFromLevels, estimateVo2max, vo2Category, levelReference, levelReferenceLabel, vamNow, vamSourceLabel, vamGapNote } from '../training/levels.js';
+import { ZONES, LEVEL_KEYS, vamFromLevels, estimateVo2max, vo2Category, levelReference, levelReferenceLabel, vamNow, raceVamNow, vamSourceLabel, vamGapNote } from '../training/levels.js';
 import { esc, fmt, todayKey, mondayOf, addDays, daysBetween, parseKey, clamp, round1 } from '../core/utils.js';
 import { predictRaces, fmtRaceTime } from '../training/race-predict.js';
 import { hasHrSeries, hrAtLevels, ensureWatchHrStyles, HR_COLOR } from '../integrations/watch-hr.js';
@@ -450,13 +450,18 @@ function speedsSection(s, today) {
   </section>`;
 }
 
+const NBSP = '\u00a0';
+
 /** Marcas estimadas por tu VAM (js/training/race-predict.js): un rango por distancia y el ritmo medio por km. */
 function racesCard(s) {
-  const vam = safe(() => vo2Data(s).vam, 0);
+  // la VAM para predecir (levels.raceVamNow): tu última carrera real + lo que has mejorado desde ella
+  const rv = safe(() => raceVamNow(s), null);
+  const vam = Number(rv?.vam) || safe(() => vo2Data(s).vam, 0);
   const rows = safe(() => predictRaces(vam), []);
   if (!rows.length) return '';
-  // tu última carrera real en la cinta, de la que sale esa VAM cuando es más reciente que el test
-  const real = safe(() => vo2Data(s).now?.race, null);
+  const real = rv?.race || null;
+  const gainPct = real ? Math.round((Number(rv.gain) - 1) * 100) : 0;
+  const base = Number(rv?.baseVam) || 0;
   const pace = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
   return `<div class="card pg-card pg-races">
     <div class="pg-card__head"><div class="eyebrow">Tus marcas estimadas</div></div>
@@ -467,7 +472,9 @@ function racesCard(s) {
         <span class="pg-races__pace num">${pace(r.paceSec)}<small>/km</small></span>
       </div>`).join('')}
     </div>
-    <p class="muted pg-races__note">${real ? `Tu ${esc(real.label)} del ${esc(fmt.dateShort(real.date).split(' ').slice(1).join(' '))}: <b class="num">${fmtRaceTime(real.sec)}</b>. ` : ''}Según tu VAM de ${fmt.speed(vam)} km/h. El tiempo rápido es con buen día y entrenamiento específico. En la cinta, con un 1 % de inclinación se parece más a correr fuera.</p>
+    <p class="muted pg-races__note">${real
+      ? `Según tu ${esc(real.label)} del ${esc(fmt.dateShort(real.date).split(' ').slice(1).join(' '))} (<b class="num">${fmtRaceTime(real.sec)}</b>)${gainPct > 0 ? ` y lo que han subido tus velocidades desde entonces (+${gainPct}${NBSP}%)` : gainPct < 0 ? ` y lo que han bajado tus velocidades desde entonces (${gainPct}${NBSP}%)` : ''}: una carrera real dice más que el test.${base - vam >= 0.3 ? ` Con la VAM de tu test (${fmt.speed(base)} km/h) saldrían marcas más rápidas, pero en carrera rindes algo menos que en el test.` : ''} `
+      : `Según tu VAM de ${fmt.speed(vam)} km/h. `}El tiempo rápido es con buen día y entrenamiento específico. En la cinta, con un 1${NBSP}% de inclinación se parece más a correr fuera.</p>
   </div>`;
 }
 

@@ -21,7 +21,7 @@ import {
   goalStatus, goalOf, goalIntro, goalBlock, makeGoal, setGoal, clearGoal, GOAL_DISTANCES, GOAL_STAGES, goalDistance,
   parseGoalTime, typedGoalTime, fmtGoalTime, paceText, predictedFor, goalDateRange, raceDateText,
 } from '../training/goal.js';
-import { vamNow } from '../training/levels.js';
+import { raceVamNow } from '../training/levels.js';
 import {
   todayKey, addDays, mondayOf, parseKey, daysBetween, weekdayOf, fmt, esc, capitalize, hashStr, makeRng,
 } from '../core/utils.js';
@@ -554,7 +554,7 @@ export function openGoalSheet() {
 
   const placeholder = (k) => ({ '5k': '25:00', '10k': '50:00', '15k': '1:15:00', '21k': '1:50:00' }[k] || '50:00');
   const hint = () => {
-    const pred = safe(() => predictedFor(dist, state.levels, vamNow(state).vam), null);
+    const pred = safe(() => predictedFor(dist, state.levels, raceVamNow(state).vam), null);
     const sec = parseGoalTime(timeRaw, dist);
     const out = [];
     if (timeRaw && !sec) out.push(`<span class="pn-gsheet__err">Escribe el tiempo como ${placeholder(dist)}${dist === '21k' || dist === '15k' ? '' : ' (minutos y segundos)'}.</span>`);

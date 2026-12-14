@@ -7,7 +7,7 @@ import { zoneCompliance } from './hr-shape.js';
 import { isHills } from './hr-model.js';
 import { skippedRanges } from './stats.js';
 import { planDay, countsAsSession } from './planner.js';
-import { workoutFromId } from './generator.js';
+import { workoutFromId, remateLevelOfId } from './generator.js';
 import { raceReport, raceDebrief } from './race-report.js';
 import { fmt, addDays, daysBetween } from '../core/utils.js';
 
@@ -265,7 +265,7 @@ export function compareWithPast(session, history) {
 function clockMin(t) { return `Min${NB}${Math.max(1, Math.round(t / 60))}`; }
 
 /** El remate de los días suaves (entreno exigente, generator.js): cuántos tramos, a qué velocidad y tu pico en él. */
-function remateMoment(session, segments, pts) {
+function remateMoment(session, segments, pts, history = []) {
   const segs = Array.isArray(segments) ? segments : [];
   let t = 0;
   let a = -1;
@@ -289,14 +289,23 @@ function remateMoment(session, segments, pts) {
   const rects = rem.filter((g) => g.label === 'Recta a tope').length;
   const steps = rem.filter((g) => /^Escalón/.test(String(g.label || ''))).length;
   const what = rects ? `${rects} rectas` : steps ? `${steps} escalones` : 'Cierre a tope';
-  return { key: 'remate', icon: 'flame', label: 'Remate', value: fmt.speed(real || top), unit: 'km/h', note: hr ? `${what} · pico ${hr} ppm` : what, tone: 'good' };
+  // nivel del remate (generator.js) y si es el más alto que has acabado
+  const L = remateLevelOfId(session?.workoutId);
+  const prevBest = (Array.isArray(history) ? history : []).reduce((m, x) => {
+    if (!x || x === session || x.id === session?.id || x.feeling === 'fail') return m;
+    const l = remateLevelOfId(x.workoutId);
+    return l != null && sessionTime(x) < sessionTime(session) ? Math.max(m, l) : m;
+  }, -1);
+  const best = L != null && L > 0 && L > prevBest && prevBest >= 0;
+  const tags = [what, L ? `nivel ${L}` : '', hr ? `pico ${hr} ppm` : ''].filter(Boolean).join(' · ');
+  return { key: 'remate', icon: 'flame', label: best ? 'Tu mejor remate' : 'Remate', value: fmt.speed(real || top), unit: 'km/h', note: tags, tone: 'good' };
 }
 
-function moments(session, segments, profile, pastDrops) {
+function moments(session, segments, profile, pastDrops, history = []) {
   const out = [];
   const pts = cleanHr(session);
   const spans = segmentSpans(segments);
-  try { const rm = remateMoment(session, segments, pts); if (rm) out.push(rm); } catch { /* sin remate */ }
+  try { const rm = remateMoment(session, segments, pts, history); if (rm) out.push(rm); } catch { /* sin remate */ }
   if (pts.length >= 30) {
     const usable = pts.filter((p) => p[0] >= 60);
     if (usable.length) {
@@ -465,7 +474,7 @@ export function classAnalysis(session, { state = null, debrief = null, segments 
   const daySentence = debrief && (debrief.kind === 'high' || debrief.kind === 'low') ? String(debrief.body || '').split('. ')[0].replace(/\.?$/, '.') : '';
   const lead = [daySentence, goal.text].filter(Boolean).join(' ');
   let list = [];
-  try { list = moments(session, segs, profile, pastRecoveries(session, history, (x) => segmentsOfSession(state, x))); } catch { list = []; }
+  try { list = moments(session, segs, profile, pastRecoveries(session, history, (x) => segmentsOfSession(state, x)), history); } catch { list = []; }
   return {
     execution,
     checks: checksOf(execution),

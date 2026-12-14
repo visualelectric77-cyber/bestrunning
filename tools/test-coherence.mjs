@@ -264,7 +264,11 @@ ok(isHills({ category: 'hills' }) && isHills({ templateId: 'hill-long' }) && !is
   const coach = read('training/progression.js');
   const insight = coach.slice(coach.indexOf('export function coachInsight'), coach.indexOf('function hrTrendInsight'));
   ok(insight.length > 500 && /vamNow\(/.test(insight) && !/bestVam/.test(insight), 'el coach habla de la misma VAM que las pantallas');
-  ok(/vamNow\(/.test(read('screens/progress.js')) && /vamNow\(/.test(read('screens/settings.js')) && /vamNow\(/.test(read('screens/plan.js')) && /vamNow\(/.test(read('training/goal.js')), 'Progreso, Perfil, Plan y objetivo usan vamNow');
+  // (las marcas previstas usan raceVamNow, que parte de vamNow y le suma tu última carrera real)
+  const lvSrc = read('training/levels.js');
+  const rvn = lvSrc.slice(lvSrc.indexOf('export function raceVamNow'), lvSrc.indexOf('const vamDay'));
+  ok(rvn.length > 200 && /vamNow\(state\)/.test(rvn), 'raceVamNow parte de vamNow');
+  ok(/vamNow\(/.test(read('screens/progress.js')) && /vamNow\(/.test(read('screens/settings.js')) && /[vV]amNow\(/.test(read('screens/plan.js')) && /[vV]amNow\(/.test(read('training/goal.js')), 'Progreso, Perfil, Plan y objetivo usan vamNow');
   ok(!/VAM actual|VAM estimada<|último test \$\{/.test(read('screens/progress.js') + read('screens/settings.js')), 'sin rótulos de VAM con dos orígenes mezclados');
 }
 

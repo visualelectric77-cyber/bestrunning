@@ -205,6 +205,33 @@ export function vamNow(state) {
   };
 }
 
+/**
+ * La VAM para PREDECIR MARCAS (objetivo, «Tus marcas estimadas», ritmo de carrera). En un test de escalones cortos
+ * mucha gente rinde más que en una carrera: si tienes una carrera real en la cinta de los últimos 120 días, manda ella,
+ * más lo que han subido tus velocidades desde ese día (como mucho +8 %, y −5 % si han bajado). Una carrera de hace más
+ * de 60 días pesa cada vez menos frente a la VAM de siempre (vamNow), hasta no contar a los 120.
+ * → { vam, source: 'race' | 'vam', race, gain, baseVam (la de vamNow), weight }
+ */
+export function raceVamNow(state, today = null) {
+  const v = vamNow(state);
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(today || '')) ? today : null;
+  let race = null;
+  try { race = lastRace(state?.history, day ? { now: Date.parse(`${day}T12:00:00Z`) } : {}); } catch { race = null; }
+  if (!race || !(race.vam > 0)) return { vam: v.vam, source: 'vam', race: null, gain: 1, baseVam: v.vam, weight: 0 };
+  // tus velocidades el día de la carrera (levelHistory) frente a las de hoy
+  const hist = (Array.isArray(state?.levelHistory) ? state.levelHistory : [])
+    .filter((e) => e && typeof e.date === 'string' && e.date <= race.date && e.levels && LEVEL_KEYS.every((k) => Number(e.levels[k]) > 0))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const then = hist.length ? vamFromLevels(hist[hist.length - 1].levels) : 0;
+  const gain = then > 0 && v.levelsVam > 0 ? clamp(v.levelsVam / then, 0.95, 1.08) : 1;
+  const ref = day ? Date.parse(`${day}T12:00:00Z`) : Date.now();
+  const age = Math.max(0, (ref - Date.parse(`${race.date}T12:00:00Z`)) / 86400000);
+  const weight = age <= 60 ? 1 : Math.max(0, (120 - age) / 60);
+  const fromRace = race.vam * gain;
+  const vam = round1(weight * fromRace + (1 - weight) * (v.vam || fromRace));
+  return { vam, source: weight > 0 ? 'race' : 'vam', race: weight > 0 ? race : null, gain: Math.round(gain * 1000) / 1000, baseVam: v.vam, weight };
+}
+
 const vamDay = (key) => (key ? ` del ${fmt.dateShort(key).split(' ').slice(1).join(' ')}` : '');
 
 /** De dónde sale la VAM de `vamNow`, con las mismas palabras en todas las pantallas. */
