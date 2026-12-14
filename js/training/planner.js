@@ -27,6 +27,7 @@ const WEEK_LF = [0.97, 1.0, 1.04, 0.8];
 const WEEK_LINES = ['Semana de arranque del bloque: entramos con buenas sensaciones.', 'Semana de progresión: un pelín más de carga.',
   'Semana pico: la más exigente del bloque.', 'Semana de descarga: menos volumen para asimilar el trabajo.'];
 const TEST_ID = 'test-vam';
+const REMATE_FROM = '2026-12-15';   // el remate de los días suaves (entreno exigente) existe desde este día: el plan de antes no cambia
 export const WINDOW_SHORT = 21;
 export const WINDOW_LONG = 42;
 const DELOAD_RATIO = 0.58;  // objetivo de carga de la descarga frente a la semana anterior
@@ -891,10 +892,17 @@ function resolveDay(state, dateKey, { ignoreOverride = false } = {}) {
     const sd = v ? paceSeed(g0.distance, v, stage) : null;
     if (sd) { templateId = PACE_ID; seed = sd; slot = 'key'; pace = { distance: g0.distance, speed: v, stage }; }
   }
+  // Entreno exigente: los días suaves acaben con remate (generator.js). Solo en semanas de carga normales (sin descarga,
+  // test, puesta a punto ni vuelta de parón/cansancio), con la clase que puso el plan (cambiarle los minutos vale; otra
+  // clase elegida a mano o el cambio automático de un día cargado, day-fix.js, no) y desde el día que existe la regla.
+  const remate = !!templateId && templateId !== TEST_ID && !pace && def.role === 'E' && !def.event && !def.race
+    && dateKey >= REMATE_FROM && isHardEffort(state?.profile) && !week.info?.isDeload && !week.info?.isTestWeek
+    && (!gwk || gwk.stage === 'build') && !['tired', 'return'].includes(week.adapt?.mode)
+    && (!isOverride || (ov && ov.templateId === def.templateId && ov.auto !== true && ov.rest !== true));
   const g = def.race && !isOverride ? goalOf(state) : null;
   const race = g ? { distance: g.distance, label: goalDistance(g.distance).label, km: goalDistance(g.distance).km, date: g.date, targetSec: g.targetSec, where: g.where } : null;
   return {
-    date: dateKey, weekday: w, kind, slot, templateId, minutes, seed, isOverride, info, race, pace,
+    date: dateKey, weekday: w, kind, slot, templateId, minutes, seed, isOverride, info, race, pace, remate,
     role: kind === 'rest' ? null : def.role ? ROLE_NAME[def.role] : 'easy',
     surprise: !isOverride && !!def.surprise,
     focus: !isOverride && kind !== 'rest' && def.focus ? def.focus : null,   // la sesión de la semana que trabaja tu enfoque
@@ -957,6 +965,7 @@ function buildFor(state, r) {
     weightKg: Number(state?.profile?.weightKg) || 78,
     weekInCycle: r.info.weekInCycle,
     cycleIndex: r.info.cycleIndex,
+    remate: !!r.remate,
   });
 }
 

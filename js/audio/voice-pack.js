@@ -78,6 +78,11 @@ const GROUPS = {
   breath32: ['Respira al ritmo: coge aire en tres pasos y suéltalo en dos.'],
   breath22: ['Ritmo fuerte: dos pasos cogiendo aire, dos soltando.'],
   breath21: ['A tope: coge aire en dos pasos y suéltalo en uno.'],
+  // Remate de los días suaves (js/training/generator.js): anuncio según el tipo y final
+  remrectas: ['Llega el remate: rectas a tope, veinte segundos cada una. Lo suave de antes era para esto.'],
+  remcierre: ['Llega el remate: cuatro minutos subiendo, y el último medio minuto, a tope.'],
+  remescalera: ['Llega el remate: cuatro escalones, cada uno más rápido. El último, a tope.'],
+  remdone: ['¡Remate hecho! Hoy también ha merecido la pena.'],
   // Lo que antes solo salía escrito (no da tiempo a leerlo corriendo): día cargado, el tramo que viene cambiado por
   // tu pulso (antes del pre-aviso, que ya dice la velocidad), consejo en modo «solo aviso» y pulso perdido
   hrday: ['Hoy tu pulso va más alto de lo normal. Si no te encuentras bien, baja el ritmo.'],

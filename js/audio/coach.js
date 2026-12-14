@@ -26,6 +26,24 @@ const RUNTIME_LOW_SPACING = 6; // en directo: se descarta si hay otra a < 6 s
 const BEEP_LOOKAHEAD = 0.35;
 const PACK_CLIPS = new Map(PACK_SCRIPT.map((c) => [c.id, c]));
 const PACK_IDS = new Set(PACK_CLIPS.keys());
+
+/* Remate de los días suaves (js/training/generator.js): se anuncia antes de su primer tramo, antes del pre-aviso de
+   siempre, y se celebra al acabar. Frases grabadas; su texto, para la voz del sistema y los subtítulos. */
+const REMATE_CLIP = { rectas: 'remrectas_1', cierre: 'remcierre_1', escalera: 'remescalera_1' };
+const REMATE_DONE = 'remdone_1';
+function remateSpan(workout, segs, starts) {
+  const id = REMATE_CLIP[workout?.remate?.kind];
+  if (!id) return null;
+  const ks = [];
+  segs.forEach((s, k) => { if (s.block === 'Remate') ks.push(k); });
+  if (!ks.length || ks[0] < 1) return null;
+  const a = ks[0];
+  // el final es el último tramo fuerte del remate (después solo queda soltar)
+  const hard = ks.filter((k) => segs[k].zone !== 'jog' && segs[k].zone !== 'walk');
+  const b = hard.length ? hard[hard.length - 1] : ks[ks.length - 1];
+  return { id, a, b, T: starts[a], end: starts[b] + segs[b].sec };
+}
+const remateText = (id) => PACK_CLIPS.get(id)?.text || '';
 const TIP_GROUPS = new Set(['form', 'breath', 'mind', 'hard', 'good', 'recover', 'music']);
 const TIP_MAX_USES = 2;       // con pocas variantes grabadas, mejor callar que repetir el mismo consejo
 const SEGMENT_KINDS = new Set(['intro', 'pre', 'change', 'testStage']); // si el pack falla, caen a la voz del sistema
@@ -398,8 +416,22 @@ function buildTtsSchedule(workout, { chattiness = 'normal', announceLead = 10, n
       }
     });
 
-    /* 6 · Último bloque */
-    const lb = lastBlockIndex(segs, isTest);
+    /* 5b · Remate: «Llega el remate…» antes de su pre-aviso; «¡Remate hecho!» tras el cambio del final */
+    const rm = remateSpan(workout, segs, starts);
+    if (rm) {
+      const said = (id) => () => ({ text: remateText(id), clips: null, phraseIds: [] });
+      const d = durOf(remateText(rm.id));
+      const pref = rm.T - lead - d - 3;
+      place('remate', 2, pref, Math.max(starts[rm.a - 1], pref - 30), rm.T - lead - d - 1, said(rm.id), segs[rm.a].idx);
+      const kb = rm.b + 1;
+      if (kb < segs.length) {
+        const p2 = rm.end + (changeDur.get(kb) || 4) + 1;
+        place('remateDone', 2, p2, p2, Math.max(p2, Math.min(rm.end + 25, segEnd(kb) - 4)), said(REMATE_DONE), segs[kb].idx);
+      }
+    }
+
+    /* 6 · Último bloque (con remate, lo dice el remate) */
+    const lb = rm ? -1 : lastBlockIndex(segs, isTest);
     if (lb > 0) {
       const T = starts[lb];
       const pref = T + (changeDur.get(lb) || 4) + 1;
@@ -862,8 +894,21 @@ function buildPackSchedule(workout, opts, base, avail) {
       }
     });
 
-    /* Último bloque */
-    const lb = lastBlockIndex(segs, isTest);
+    /* Remate: «Llega el remate…» antes de su pre-aviso; «¡Remate hecho!» tras el cambio del final */
+    const rm = remateSpan(workout, segs, starts);
+    if (rm && has(rm.id)) {
+      const d = seqSec([rm.id]);
+      const pref = rm.T - lead - d - 3;
+      place('remate', 2, pref, Math.max(starts[rm.a - 1], pref - 30), rm.T - lead - d - 1, () => [rm.id], segs[rm.a].idx);
+      const kb = rm.b + 1;
+      if (kb < segs.length && has(REMATE_DONE)) {
+        const p2 = rm.end + (changeDur.get(kb) || 4) + 1;
+        place('remateDone', 2, p2, p2, Math.max(p2, Math.min(rm.end + 25, segEnd(kb) - 4)), () => [REMATE_DONE], segs[kb].idx);
+      }
+    }
+
+    /* Último bloque (con remate, lo dice el remate) */
+    const lb = rm ? -1 : lastBlockIndex(segs, isTest);
     if (lb > 0) {
       const T = starts[lb];
       const pref = T + (changeDur.get(lb) || 4) + 1;

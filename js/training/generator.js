@@ -190,11 +190,75 @@ function expectedTestPart(segs, levels) {
   return segs.filter((s) => !(Number(s.stage) > 0 && s.speed > top + 1e-9));
 }
 
+/* ── Remate (entreno exigente, planner.js) ──
+   Los días suaves de quien entrena en exigente acaban con unos minutos a tope antes de la vuelta a la calma: rectas,
+   cierre fuerte o escalera. Lo de antes sigue siendo suave (para recuperar del día duro) y el remate es corto (≤ 5:20,
+   pocas décimas de carga), pero la clase deja huella. Va en el id como prefijo de la plantilla
+   ('remate-form-focus~20~semilla~100'): la clase se reconstruye igual y `templateId` sigue siendo la plantilla de base
+   (análisis, récords y familias no cambian). Si la clase no tiene sitio o ya trae trabajo rápido, se queda como era. */
+export const REMATE_PREFIX = 'remate-';
+const REMATE_KINDS = ['rectas', 'cierre', 'escalera'];
+export const REMATE_NAMES = { rectas: 'Rectas a tope', cierre: 'Cierre a tope', escalera: 'Escalera final' };
+/** Plantilla de base de un id de plantilla con remate ('remate-form-focus' → 'form-focus'; si no lo es, null). */
+export function remateBase(templateId) {
+  const id = String(templateId || '');
+  return id.startsWith(REMATE_PREFIX) && !getTemplate(id) && getTemplate(id.slice(REMATE_PREFIX.length)) ? id.slice(REMATE_PREFIX.length) : null;
+}
+function remateSegs(kind, lv, tm, mins) {
+  const sp = (v) => clampSpeed(round1(v), tm);
+  const soft = sp(lv.jog - 0.6);
+  const top = sp(lv.fast + (lv.sprint - lv.fast) * 0.5);
+  const seg = (zone, speed, sec, label, cue = '', rep = null) => ({ zone, speed, incline: 0, sec, label, cue, block: 'Remate', ...(rep ? { rep } : {}) });
+  const out = [];
+  if (kind === 'rectas') {
+    const n = mins >= 30 ? 6 : 5;
+    for (let i = 1; i <= n; i++) {
+      out.push(seg('sprint', sp(lv.sprint), 20, 'Recta a tope', i === 1 ? 'Remate: veinte segundos a tope, brazos rápidos' : i === n ? '¡Última! Vacía el depósito' : '', { i, n }));
+      out.push(seg('jog', soft, 40, 'Trote suave', i === 1 ? 'Suelta y respira: viene otra' : ''));
+    }
+  } else if (kind === 'cierre') {
+    out.push(seg('run', sp(lv.run), 120, 'Cierre · ritmo', 'Remate: cuatro minutos y cierras fuerte'));
+    out.push(seg('fast', sp(lv.fast), 90, 'Cierre · rápido', 'Más rápido: aguanta la técnica'));
+    out.push(seg('fast', top, 30, 'A tope', 'Treinta segundos a tope: lo que te quede'));
+    out.push(seg('jog', soft, 60, 'Suelta', 'Hecho. Suelta el cuerpo'));
+  } else {
+    const v = [lv.run, lv.fast, top, lv.sprint - 0.2];
+    v.forEach((x, i) => {
+      out.push(seg(i === 3 ? 'sprint' : i === 0 ? 'run' : 'fast', sp(x), 40, `Escalón ${i + 1} · remate`, i === 0 ? 'Remate: cuatro escalones, cada uno más rápido' : i === 3 ? 'Último escalón: a tope' : '', { i: i + 1, n: 4 }));
+      out.push(seg('jog', soft, 40, 'Trote suave'));
+    });
+  }
+  return out;
+}
+/** Mete el remate antes de la vuelta a la calma quitando ese tiempo al trote del final. → { segs, kind } o null. */
+function addRemate(segs, lv, tm, seed, mins) {
+  if (segs.some((s) => s.zone === 'fast' || s.zone === 'sprint' || s.zone === 'walk' || s.amrap || Number(s.stage) > 0)) return null;
+  const cdAt = segs.findIndex((s) => s.zone === 'cooldown');
+  if (cdAt < 2) return null;
+  const kind = REMATE_KINDS[seed % REMATE_KINDS.length];
+  const add = remateSegs(kind, lv, tm, mins);
+  let need = add.reduce((a, s) => a + s.sec, 0);
+  const out = segs.map((s) => ({ ...s }));
+  // de atrás adelante, el trote de antes de la vuelta a la calma (nunca el calentamiento) cede su tiempo; ≥ 60 s por tramo
+  for (let i = cdAt - 1; i >= 0 && need > 0; i--) {
+    const s = out[i];
+    if (s.zone !== 'jog' || s.block === 'Calentamiento') continue;
+    const take = Math.min(need, Math.max(0, s.sec - 60));
+    s.sec -= take;
+    need -= take;
+  }
+  if (need > 0) return null;
+  out.splice(cdAt, 0, ...add);
+  return { segs: out, kind };
+}
+
 /** Construye la clase completa. Devuelve null si la plantilla no existe. */
 export function buildWorkout(templateId, {
   minutes, levels, seed = 1, loadFactor = 1, hasIncline = false, treadmill, weightKg = 78, weekInCycle = 1, cycleIndex = 0,
-  gen = GEN,
+  gen = GEN, remate = false,
 } = {}) {
+  const rb = remateBase(templateId);
+  if (rb) { templateId = rb; remate = true; }
   const t = getTemplate(templateId);
   if (!t) return null;
   const tm = { ...DEFAULT_TREADMILL, ...(treadmill || {}) };
@@ -210,6 +274,8 @@ export function buildWorkout(templateId, {
   let segs = normalizeSegments(t.build(ctx) || [], tm, !!hasIncline);
   if (!segs.length) segs = [{ zone: 'jog', speed: clampSpeed(lv.jog, tm), incline: 0, sec: mins * 60, label: ZONES.jog.name, cue: '' }];
   if (!isTest) segs = fitToDuration(segs, mins * 60);
+  const rem = remate && !isTest && !t.event && t.category !== 'challenge' ? addRemate(segs, lv, tm, sd, mins) : null;
+  if (rem) segs = rem.segs;
   segs = mergeAdjacent(segs);
   // A tu pulso: trote más suave al final de las clases largas y en las recuperaciones entre arreones (hr-shape.js)
   segs = shapeForHr(segs, { isTest, minSpeed: tm.minSpeed ?? 1, jog: lv.jog });
@@ -219,14 +285,15 @@ export function buildWorkout(templateId, {
   // aguantases todos los escalones (el reproductor cuenta siempre con los tramos, no con `totalSec`).
   const sum = summarizeSegments(isTest ? expectedTestPart(segs, lv) : segs, weightKg);
   return {
-    id: workoutId({ templateId, minutes: mins, seed: sd, loadFactor: load }),
+    id: (rem ? REMATE_PREFIX : '') + workoutId({ templateId, minutes: mins, seed: sd, loadFactor: load }),
     templateId,
+    ...(rem ? { remate: { kind: rem.kind, name: REMATE_NAMES[rem.kind] } } : {}),
     title: t.title,
     subtitle: t.subtitle,
     category: t.category,
     focus: t.focus,
     description: t.description,
-    coachNotes: [...t.coachNotes],
+    coachNotes: rem ? [`Hoy acaba con remate: ${REMATE_NAMES[rem.kind].toLowerCase()}. Lo suave de antes es para llegar con piernas.`, ...t.coachNotes] : [...t.coachNotes],
     minutes: mins,
     totalSec: sum.totalSec,
     segments: segs,
@@ -268,7 +335,7 @@ export function workoutFromId(id, state, { gen = GEN } = {}) {
     // (si la ruta ya no está en el catálogo, la clase de siempre: el historial y la clase a medias no se rompen)
     return base && route ? applyRouteWorld(base, route, { treadmill: state?.treadmill }) || base : base;
   }
-  if (!p || !getTemplate(p.templateId)) return null;
+  if (!p || !getTemplate(remateBase(p.templateId) || p.templateId)) return null;
   return buildWorkout(p.templateId, {
     minutes: p.minutes,
     seed: p.seed,

@@ -264,10 +264,39 @@ export function compareWithPast(session, history) {
 
 function clockMin(t) { return `Min${NB}${Math.max(1, Math.round(t / 60))}`; }
 
+/** El remate de los días suaves (entreno exigente, generator.js): cuántos tramos, a qué velocidad y tu pico en él. */
+function remateMoment(session, segments, pts) {
+  const segs = Array.isArray(segments) ? segments : [];
+  let t = 0;
+  let a = -1;
+  let b = -1;
+  let top = 0;
+  let n = 0;
+  for (const g of segs) {
+    const sec = num(g?.sec);
+    if (g?.block === 'Remate') {
+      if (a < 0) a = t;
+      b = t + sec;
+      if (g.zone === 'fast' || g.zone === 'sprint') { n++; top = Math.max(top, num(g.speed)); }
+    }
+    t += sec;
+  }
+  if (a < 0 || !n) return null;
+  // la velocidad real (por si la subiste o la bajaste) y el pulso, que llega con retraso: hasta 45 s después
+  const real = cleanTrace(session).filter((p) => p[0] >= a && p[0] < b).reduce((m, p) => Math.max(m, p[1]), 0);
+  const hr = pts.filter((p) => p[0] >= a && p[0] <= b + 45).reduce((m, p) => Math.max(m, p[1]), 0);
+  const rem = segs.filter((g) => g?.block === 'Remate');
+  const rects = rem.filter((g) => g.label === 'Recta a tope').length;
+  const steps = rem.filter((g) => /^Escalón/.test(String(g.label || ''))).length;
+  const what = rects ? `${rects} rectas` : steps ? `${steps} escalones` : 'Cierre a tope';
+  return { key: 'remate', icon: 'flame', label: 'Remate', value: fmt.speed(real || top), unit: 'km/h', note: hr ? `${what} · pico ${hr} ppm` : what, tone: 'good' };
+}
+
 function moments(session, segments, profile, pastDrops) {
   const out = [];
   const pts = cleanHr(session);
   const spans = segmentSpans(segments);
+  try { const rm = remateMoment(session, segments, pts); if (rm) out.push(rm); } catch { /* sin remate */ }
   if (pts.length >= 30) {
     const usable = pts.filter((p) => p[0] >= 60);
     if (usable.length) {
