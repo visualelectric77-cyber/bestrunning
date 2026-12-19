@@ -43,6 +43,7 @@ import { createSpeedTracker, createSpeedSim } from '../training/watch-speed.js';
 import { amrapResultText, amrapCompare } from '../training/amrap.js';
 import { boxHudModel, mountBoxHud } from '../player/hud-box.js';
 import { luciaHudModel, mountLuciaHud } from '../player/hud-lucia.js';
+import { mountRespira } from '../player/respira.js';
 import { loadRoute, loadCatalog, applyRouteWorld, worldEligible, worldRouteKm } from '../training/route-class.js';
 import { breathPattern, breathCadence, breathPeriodSec, breathSplit, breathText, breathShouldSpeak, breathSpoken } from '../training/breath.js';
 
@@ -562,6 +563,12 @@ export function mount(el, { params = {}, query = {} } = {}) {
       }
     } catch { dynChanges = []; dynLoad = []; }
   }
+
+  // Guía de respiración: su pantalla, «El círculo» (js/player/respira.js): sin mundo 3D (va en 2D) ni marcadores de mundo. En el test VAM,
+  // las AMRAP y «Ruta real» sigue el marcador de siempre, con el punto que late: ahí hace falta lo que enseña cada uno.
+  const respiraOn = breathOn && !workout.isTest && !workout.segments.some((g) => g && g.amrap) && !workout.realroute && !rrMapOn();
+  if (respiraOn) visuals.quality = 'off';   // (copia de esta clase: no se guarda)
+  let respira = null;         // { update, destroy } de «El círculo»
 
   /* ── Carrera en la cinta (workout.race, js/training/race.js): los km cuentan desde la SALIDA, no desde el
      calentamiento; avisos de salida, mitad, último km y meta con el tiempo de carrera. ── */
@@ -1392,6 +1399,14 @@ export function mount(el, { params = {}, query = {} } = {}) {
       try { boxHud = mountBoxHud(refs.hud, { logoHtml: wordmarkSvg({ cls: 'bx-logo', label: '' }) }); } catch (err) { boxHud = null; reportOnce(err); }
     }
     luciaMk = null;
+    try { respira?.destroy(); } catch { /* ya no está */ }
+    respira = null;
+    if (respiraOn && !ytLive && refs.hud) {
+      try {
+        respira = mountRespira(root, { before: refs.hud, visible: respiraShown });
+        root.classList.add('is-respira');
+      } catch (err) { respira = null; reportOnce(err); }
+    }
     if (luciaHud && !boxHud && refs.hud) {
       try { luciaMk = mountLuciaHud(refs.hud); } catch (err) { luciaMk = null; reportOnce(err); }
     }
@@ -2143,10 +2158,42 @@ export function mount(el, { params = {}, query = {} } = {}) {
       sceneEvent('breath', { id: p.id, in: p.in, out: p.out, per: Math.round(per * 100) / 100 });
     }
     const t = Number(s.totalElapsed) || 0;
-    if (breathShouldSpeak(breathSt, p, { t, segElapsed: Number(s.segElapsed) || 0, segSec: Number(seg.sec) || 0 })) {
+    // (con «El círculo» no se dice: el patrón se ve, y Nacho no quiere la respiración por encima de la música)
+    if (!respira && breathShouldSpeak(breathSt, p, { t, segElapsed: Number(s.segElapsed) || 0, segSec: Number(seg.sec) || 0 })) {
       breathSt = breathSpoken(breathSt, p, t);
       coachCall('say', 'breath', { id: p.id });
     }
+  }
+  /** ¿Se ve «El círculo»? Corriendo, sí; con los controles a la vista, en pausa, en las cuentas atrás o al acabar, no. */
+  function respiraShown() {
+    return !!root && cache.status === 'running' && !cache.ctl && !countingDown && !finale && !root.classList.contains('is-cd');
+  }
+  /** «El círculo»: lo mismo que calcula el marcador de siempre (pulso, estado, distancia…), para la pantalla de respiración. */
+  function respiraSync(s) {
+    const seg = s.segment;
+    if (!seg) return;
+    const list = engine.getSegments();   // con las velocidades de ahora (lo que hayas tocado o corregido el pulso)
+    let total = 0;
+    const segs = list.map((g) => { const o = { t0: total, sec: Number(g.sec) || 0, speed: Number(g.speed) || 0 }; total += o.sec; return o; });
+    const prev = list[s.segIndex - 1] || null;
+    const p = getState().profile || {};
+    const pb = refs.pulse;
+    const bpm = pb && !pb.hidden ? Number(refs.pulseNum?.textContent) || 0 : 0;
+    const zones = hrZones(p.hrMax || hrMaxFromAge(p.age || 46), p.hrRest);
+    let goal = 0;
+    try { goal = race && seg.race ? 0 : segHrTarget(seg)?.zone || 0; } catch { goal = 0; }
+    const nx = s.nextSegment;
+    respira.update({
+      segs, total, index: s.segIndex, at: Number(s.totalElapsed) || 0,
+      left: s.segRemainingReal ?? s.segRemaining, elapsed: Number(s.segElapsed) || 0,
+      speed: s.currentSpeed || seg.speed,
+      spm: breathCadence(speedTrack ? Number(speedTrack.view(Date.now())?.cadence) || 0 : 0, s.currentSpeed || seg.speed),
+      pattern: breathPattern(seg.zone),
+      hr: bpm, st: pb?.dataset.st || 'wait', zone: bpm ? clamp(hrZoneOf(bpm, p) || 1, 1, 5) : 0, goal, zones, race: !!seg.race,
+      km: refs.km?.textContent || fmt.km(s.distanceKm), pace: refs.pace?.textContent || '–:––', kcal: refs.kcal?.textContent || '0',
+      incline: treadmill.hasIncline ? Number(seg.incline) || 0 : null, prevIncline: prev ? Number(prev.incline) || 0 : null,
+      next: nx ? { speed: nx.speed, incline: Number(nx.incline) || 0, color: zoneColor(nx.zone) } : null,
+    });
   }
   /** Mundo Lucía: la coach (una robot) corre de frente en el centro de la pantalla, así que la clase lleva un marcador
    *  compacto que deja libre el centro. Con YouTube o sin 3D no hay mundo: el marcador de siempre.
@@ -3036,6 +3083,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
       ytLive = true; ytSession = true; musicOn = false; tvOn = false; root?.classList.remove('is-bcast', 'is-box', 'is-lucia');
       if (boxHud) { try { boxHud.destroy(); } catch { /* ya no está */ } boxHud = null; }
       if (luciaMk) { try { luciaMk.destroy(); } catch { /* ya no está */ } luciaMk = null; }
+      if (respira) { try { respira.destroy(); } catch { /* ya no está */ } respira = null; root?.classList.remove('is-respira'); }
     }
     else if (ytBg === 'youtube') ytBg = 'world'; // «Vídeo de YouTube» sin enlace: la clase de siempre
     unlockAudioNow();
@@ -3860,6 +3908,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (bcast || boxHud || luciaMk) { try { bcSync(s); } catch (err) { reportOnce(err); } }
     if (boxHud) { try { boxSync(s); } catch (err) { reportOnce(err); } }
     if (luciaMk) { try { luciaSync(s); } catch (err) { reportOnce(err); } }
+    if (respira) { try { respiraSync(s); } catch (err) { reportOnce(err); } }
     mo('tick', s);
   }
 
@@ -5535,6 +5584,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
     flushSound();
     disposed = true;
     destroyScene();
+    try { respira?.destroy(); } catch { /* ya no está */ }
+    respira = null;
     try { rrHide(); } catch { /* sin mapa */ }
     mo('destroy');
     motion = null;

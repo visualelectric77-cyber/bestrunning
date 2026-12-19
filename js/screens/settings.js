@@ -891,7 +891,7 @@ function labHtml() {
   return group('Laboratorio', `${rrHtml()}${toggleRow('st-lab-lucia', 'Lucía nueva (beta)',
     'Actívalo y empieza una clase: Lucía corre frente a ti con su armadura blanca y el movimiento de una corredora de verdad, en una nave industrial; en el pecho lleva tu pulso. La primera vez descarga unos 11 MB: hazlo con wifi', labLuciaOn())}
     ${toggleRow('st-lab-breath', 'Guía de respiración (beta)',
-    'Actívalo y empieza una clase: la coach te dice cómo respirar en cada tramo, acompasado con tus pasos (por ejemplo, coge aire en tres pasos y suéltalo en dos), y un punto late a ese ritmo en la pantalla. El reloj no mide la respiración: es una guía de técnica, no una pauta médica', labBreathOn())}
+    'Actívalo y empieza una clase: Lucía corre de frente dentro de un círculo que se llena cuando toca coger aire y se vacía al soltarlo, al ritmo de tus pasos, con tu pulso y su zona en grande. Toca la pantalla para ver los controles. No va con las AMRAP ni el test VAM. El reloj no mide la respiración: es una guía de técnica, no una pauta médica', labBreathOn())}
     ${toggleRow('st-lab-costa', 'Costa nuevo (beta)',
     'Actívalo y empieza una clase: corres por un paseo marítimo a la hora dorada, con el sol saliendo por el mar, palmeras, gente paseando y corriendo, bicis y coches. La primera vez tarda unos segundos en cargar', labCostaOn())}
     ${toggleRow('st-lab-box', 'Box de CrossFit (beta)',
