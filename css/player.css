@@ -2200,6 +2200,8 @@ body:has(.pl--live) #toast-root .toast--action { display: none; }
 /* Preparación: la clase ya viene ajustada a tu pulso */
 .pl-ready__hr { display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 0; font: 500 14px/1.35 var(--font); color: var(--text-2); }
 .pl-ready__hr .icon { flex: none; margin-top: 2px; color: #ff375f; }
+.pl-ready__load { color: var(--text-1, #fff); }
+.pl-ready__load .icon { color: #ff9f0a; }
 
 
 /* ═════════════ MODO RETRANSMISIÓN (beta, Perfil › Laboratorio) ═════════════

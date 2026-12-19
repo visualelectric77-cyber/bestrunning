@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // RITMUP · pruebas de las clases a tu pulso (js/training/hr-shape.js).  node tools/test-hr-shape.mjs
-import { shapeForHr, readinessTarget, zoneCompliance, recoverySpeed } from '../js/training/hr-shape.js';
+import { shapeForHr, readinessTarget, zoneCompliance, recoverySpeed, loadCuts, loadReasons } from '../js/training/hr-shape.js';
 import { buildCueSchedule } from '../js/audio/coach.js';
 import { PACK_SCRIPT } from '../js/audio/voice-pack.js';
 import { buildWorkout } from '../js/training/generator.js';
@@ -63,6 +63,21 @@ const seg = (zone, speed, sec) => ({ zone, speed, sec });
   ok(readinessTarget(t, 'green') === t && readinessTarget(t, null) === t, 'verde o sin datos: igual');
   ok(readinessTarget(t, 'amber').max === 140 && readinessTarget(t, 'amber').min === 132, 'ámbar: hasta el 70 % del rango');
   ok(readinessTarget(t, 'red').max === 138 && readinessTarget(t, 'red').capped === 'red', 'rojo: mitad baja');
+}
+// Qué baja solo porque llegas cargado, y por qué
+{
+  const seg3 = [{ zone: 'jog', label: 'Arranque', speed: 9.4 }, { zone: 'run', label: 'Firme', speed: 10.2 }, { zone: 'run', label: 'Cierre', speed: 10.6 }];
+  const at = (...v) => seg3.map((x, i) => ({ ...x, speed: v[i] }));
+  const c = loadCuts(seg3, at(9.2, 10.2, 10.1), at(9.4, 10.2, 10.6));
+  ok(c.length === 2 && c[0].label === 'Cierre' && c[0].from === 10.6 && c[0].to === 10.1, 'cargado: primero, el recorte más grande');
+  ok(c[1].label === 'Arranque' && c[1].to === 9.2, 'cargado: también el trote');
+  ok(loadCuts(seg3, at(9.4, 10, 10.6), at(9.4, 10, 10.6)).length === 0, 'lo que baja igual descansado no es por el cansancio');
+  ok(loadCuts(seg3, at(9.4, 10.2, 10.1), at(9.4, 10.2, 10.3))[0].from === 10.3, 'solo cuenta la parte que pone el cansancio');
+  ok(loadCuts(seg3, at(9.4, 10.2, 10.6), at(9.7, 10.2, 10.6)).length === 0, 'subir menos no es bajar');
+  ok(loadCuts(null, null, null).length === 0, 'sin tramos: nada');
+  ok(loadReasons({ level: 'red', resting: { delta: 7 }, hrv: { pct: -52 }, temp: null, resp: null }).join(', ') === 'pulso en reposo +7, variabilidad −52\u00a0%', 'motivos con sus cifras');
+  ok(loadReasons({ level: 'amber', resting: { delta: 1 }, hrv: { pct: -12 }, temp: 0.2 }).length === 1, 'solo lo que se sale de lo tuyo');
+  ok(loadReasons({ level: 'green', resting: { delta: 3 } }).length === 0 && loadReasons(null).length === 0, 'descansado o sin datos: nada');
 }
 // % en zona
 {

@@ -21,7 +21,7 @@ import { logoDataUrl } from '../integrations/share-card.js';
 import { attachPlayer, isNative, post as nativePost, nativeStatus } from '../integrations/native-bridge.js';
 import { aiTaskAvailable, aiRequest, numbersAreGrounded, cachedHealthMetrics } from '../integrations/ai.js';
 import { readiness } from '../training/readiness.js';
-import { readinessTarget, recoverySpeed, WORK_ZONES } from '../training/hr-shape.js';
+import { readinessTarget, recoverySpeed, loadCuts, loadReasons, WORK_ZONES } from '../training/hr-shape.js';
 import { effortTolerance, withEffortMargin } from '../training/effort-learn.js';
 import { shouldAsk, checkEffect, CHECK_ANSWERS, CHECK_TIMEOUT_SEC } from '../training/checkin.js';
 import {
@@ -528,6 +528,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
      para caer en su zona; en directo, el mismo modelo decide la velocidad de cada tramo antes de que llegue. ── */
   let dynModel = null;
   let dynChanges = [];
+  let dynLoad = []; // los tramos que hoy van más suaves solo porque llegas cargado (semáforo de Salud)
   if (!workout.isTest) {
     try {
       dynModel = dynModelFrom(state.history, (h) => workoutFromId(h.workoutId, { ...state, levels: h.levelsAtStart || state.levels }, { gen: Number(h.gen) || 1 })?.segments, { profile: state.profile });
@@ -542,11 +543,24 @@ export function mount(el, { params = {}, query = {} } = {}) {
   }
   if (dynModel && !dynModel.starter && !snap && !workout.race) {
     try {
-      const res = calibrateClass(dynModel, dynModel.aTypical, workout.segments, (x) => segHrTarget(x), {
-        minSpeed: state.treadmill?.minSpeed ?? 1, maxSpeed: state.treadmill?.maxSpeed ?? 20,
-      });
-      if (res.changes.length) { workout = { ...workout, segments: res.segments }; dynChanges = res.changes; }
-    } catch { dynChanges = []; }
+      const lims = { minSpeed: state.treadmill?.minSpeed ?? 1, maxSpeed: state.treadmill?.maxSpeed ?? 20 };
+      const res = calibrateClass(dynModel, dynModel.aTypical, workout.segments, (x) => segHrTarget(x), lims);
+      if (cache.dayLevel === 'amber' || cache.dayLevel === 'red') {
+        const fresh = calibrateClass(dynModel, dynModel.aTypical, workout.segments, (x) => segHrTarget(x, { rested: true }), lims);
+        dynLoad = loadCuts(workout.segments, res.segments, fresh.segments);
+      }
+      if (res.changes.length) {
+        // (distancia y velocidad máxima, las de la clase ya ajustada: Preparación enseñaba las de antes)
+        const km = (list) => list.reduce((x, g) => x + (Number(g.speed) || 0) * (Number(g.sec) || 0) / 3600, 0);
+        workout = {
+          ...workout,
+          segments: res.segments,
+          maxSpeed: Math.max(...res.segments.map((g) => Number(g.speed) || 0)),
+          estDistanceKm: (Number(workout.estDistanceKm) || 0) + km(res.segments) - km(workout.segments),
+        };
+        dynChanges = res.changes;
+      }
+    } catch { dynChanges = []; dynLoad = []; }
   }
 
   /* ── Carrera en la cinta (workout.race, js/training/race.js): los km cuentan desde la SALIDA, no desde el
@@ -3433,15 +3447,17 @@ export function mount(el, { params = {}, query = {} } = {}) {
     });
   }
 
-  /** Zona de pulso objetivo del tramo; en los de trabajo, ajustada a tu recuperación de hoy (semáforo de Salud). */
-  function segHrTarget(seg) {
+  /** Zona de pulso objetivo del tramo; en los de trabajo, ajustada a tu recuperación de hoy (semáforo de
+   *  Salud). Con `rested`, como si llegaras descansado: sirve para saber qué baja solo por el cansancio. */
+  function segHrTarget(seg, { rested = false } = {}) {
     const prof = getState().profile || {};
     const t = hrTargetForZone(seg.zone, prof);
     if (!WORK_ZONES.includes(seg.zone)) return t;
     if (cache.dayLevel === undefined) {
-      try { cache.dayLevel = readiness(cachedHealthMetrics(), todayKey())?.level || null; } catch { cache.dayLevel = null; }
+      try { cache.dayReady = readiness(cachedHealthMetrics(), todayKey()) || null; } catch { cache.dayReady = null; }
+      cache.dayLevel = cache.dayReady?.level || null;
     }
-    const rt = readinessTarget(t, cache.dayLevel);
+    const rt = readinessTarget(t, rested ? null : cache.dayLevel);
     // Margen aprendido de tu sensación y por la deriva del pulso en las clases largas (js/training/effort-learn.js):
     // en los tramos de calidad, el techo sube si tus clases duras por pulso las sueles marcar «Cómodo»
     if (cache.effortTol === undefined) {
@@ -3458,9 +3474,10 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   /** Preparación: qué tramos se han ajustado a tu pulso («Trotar 9,2 (+0,3) · Trotar 8,2 (−0,6)»), hasta 4. */
   function dynNoteHtml() {
-    if (!dynChanges.length) return '';
+    const byLoad = new Set(dynLoad.map((c) => c.i)); // estos van en su propia línea, con el motivo
     const byZone = new Map();
     for (const ch of dynChanges) {
+      if (byLoad.has(ch.i)) continue;
       const z = workout.segments[ch.i]?.zone;
       const k = `${z}|${ch.to}`;
       if (z && !byZone.has(k) && byZone.size < 4) byZone.set(k, ch);
@@ -3470,7 +3487,23 @@ export function mount(el, { params = {}, query = {} } = {}) {
       const d = Math.round((ch.to - ch.from) * 10) / 10;
       return `${esc(ZONES[z]?.name || z)} ${esc(fmt.speed(ch.to))} (${d > 0 ? '+' : '−'}${esc(fmt.speed(Math.abs(d)))})`;
     });
-    return `<p class="pl-ready__hr">${icon('heart', 14)}<span>Ajustada a tu pulso: ${parts.join(' · ')}</span></p>`;
+    return dynLoadHtml()
+      + (parts.length ? `<p class="pl-ready__hr">${icon('heart', 14)}<span>Ajustada a tu pulso: ${parts.join(' · ')}</span></p>` : '');
+  }
+
+  /** Preparación: «Hoy llegas cargado (pulso en reposo +7, variabilidad −52 %). Por eso va más suave: Cierre a 10,1 km/h
+   *  en vez de 10,6». Solo lo que baja por el cansancio; si nada baja, no se dice nada. */
+  function dynLoadHtml() {
+    if (!dynLoad.length) return '';
+    const seen = new Map();
+    for (const c of dynLoad) {
+      const name = c.label || ZONES[c.zone]?.name || c.zone;
+      const k = `${name}|${c.to}`;
+      if (!seen.has(k) && seen.size < 3) seen.set(k, `<b>${esc(name)}</b> a ${esc(fmt.speed(c.to))}&nbsp;km/h en vez de ${esc(fmt.speed(c.from))}`);
+    }
+    const why = loadReasons(cache.dayReady);
+    const how = cache.dayLevel === 'red' ? 'cargado' : 'algo cargado';
+    return `<p class="pl-ready__hr pl-ready__load">${icon('info', 14)}<span>Hoy llegas ${how}${why.length ? ` (${esc(why.join(', '))})` : ''}. Por eso va más suave: ${[...seen.values()].join('; ')}.</span></p>`;
   }
 
   /** Pulso en directo del reloj. Con ?debug=hr en la URL se simula (oscila alrededor de la zona del tramo) para probar

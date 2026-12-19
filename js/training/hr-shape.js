@@ -62,6 +62,32 @@ export function readinessTarget(target, level) {
 }
 
 /**
+ * Qué tramos van más suaves hoy SOLO porque llegas cargado. planned: la clase tal cual; loaded / fresh: la misma clase
+ * ajustada a tu pulso con el semáforo de hoy y como si llegaras descansado. Lo que baja igual estando descansado no
+ * cuenta: eso no es por el cansancio. → [{ i, zone, label, from, to }], de mayor a menor recorte.
+ */
+export function loadCuts(planned, loaded, fresh) {
+  const out = [];
+  (Array.isArray(planned) ? planned : []).forEach((p, i) => {
+    const to = Number(loaded?.[i]?.speed);
+    const from = Math.min(Number(p?.speed), Number(fresh?.[i]?.speed));
+    if (to > 0 && from - to >= 0.1 - 1e-9) out.push({ i, zone: p.zone, label: String(p.label || ''), from, to });
+  });
+  return out.sort((a, b) => (b.from - b.to) - (a.from - a.to) || a.i - b.i);
+}
+
+/** En qué se nota que llegas cargado (r: readiness()). Solo lo que se sale de lo tuyo. → ['pulso en reposo +7', …] */
+export function loadReasons(r) {
+  if (!r || (r.level !== 'amber' && r.level !== 'red')) return [];
+  const out = [];
+  if (r.resting?.delta >= 3) out.push(`pulso en reposo +${r.resting.delta}`);
+  if (r.hrv?.pct <= -10) out.push(`variabilidad −${Math.abs(r.hrv.pct)}\u00a0%`);
+  if (r.temp >= 0.4) out.push(`temperatura +${String(r.temp).replace('.', ',')}\u00a0°C`);
+  if (r.resp >= 1.5) out.push(`respiración +${String(r.resp).replace('.', ',')}`);
+  return out;
+}
+
+/**
  * Qué parte de los tramos de trabajo fuiste en tu zona. segments: los de la clase (con sec y zone), en orden; hrSeries:
  * [[segundo de clase, ppm]]. → null (sin datos) o { pct, sec, inSec, highSec, lowSec, byZone: { jog?: {pct, sec} … } }
  */
