@@ -14,12 +14,38 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /** Cómo va el pulso, en palabras (data-st del pulso grande del reproductor). */
 export function respiraPill(st, race = false) {
+  if (st === 'race') return { text: 'Carrera', cls: 'in' };
   if (st === 'in') return { text: race ? 'Bien' : 'En zona', cls: 'in' };
   if (st === 'high') return { text: 'Alto', cls: 'high' };
   if (st === 'low') return { text: race ? 'Con margen' : 'Bajo', cls: 'low' };
   if (st === 'rising') return { text: 'Subiendo', cls: 'move' };
   if (st === 'falling') return { text: 'Bajando', cls: 'move' };
   return { text: 'Sin pulso', cls: 'none' };
+}
+
+/**
+ * Tu pulso y el rango que toca (target = { min, max }, el mismo del marcador de siempre), sobre la barra de las cinco zonas,
+ * que miden todas lo mismo. Todo en % de la barra: { mark (tú), a, b (mínimo y máximo), diff (ppm que te pasas, en
+ * negativo lo que te falta; 0 dentro), t0, t1 (el trozo entre tu límite y tú) }. Sin rango, a es null; sin pulso, mark.
+ */
+export function pulseRange(hr, target, zones) {
+  const pos = (v) => {
+    const i = zones.findIndex((z) => v < z.max), n = i < 0 ? zones.length - 1 : i, z = zones[n];
+    return (n + clamp((v - z.min) / Math.max(1, z.max - z.min), 0, 1)) * 100 / zones.length;
+  };
+  const mark = hr ? clamp(pos(hr), 1, 99) : null;
+  if (!target || !(target.max > target.min)) return { mark, a: null, b: null, diff: 0, t0: 0, t1: 0 };
+  const a = pos(target.min), b = pos(target.max);
+  const diff = !hr ? 0 : hr > target.max ? hr - target.max : hr < target.min ? hr - target.min : 0;
+  return { mark, a, b, diff, t0: diff > 0 ? b : diff < 0 ? Math.min(mark, a) : 0, t1: diff > 0 ? Math.max(mark, b) : diff < 0 ? a : 0 };
+}
+/** Dónde va el centro de las dos cifras (px) bajo sus límites, en una barra de W px: sin pisarse ni salirse. */
+export function rangeLabels(a, b, W, half = 24, gap = 62) {
+  let x0 = a * W / 100, x1 = b * W / 100;
+  const extra = gap - (x1 - x0);
+  if (extra > 0) { x0 -= extra / 2; x1 += extra / 2; }
+  const d = x0 < half ? half - x0 : x1 > W - half ? W - half - x1 : 0;
+  return [Math.max(half, x0 + d), Math.min(W - half, x1 + d)];
 }
 
 /**
@@ -80,7 +106,7 @@ const TPL = `
   <div class="rs-top">
     <div class="rs-big rs-spd"><b data-k="speed"></b><small>km/h</small></div>
     <div class="rs-big rs-hr"><b data-k="hr"></b><small><svg data-k="heart" viewBox="0 0 24 22" aria-hidden="true"><path d="M12 21.4 2.6 12A6.2 6.2 0 0 1 11.3 3.2l.7.7.7-.7A6.2 6.2 0 0 1 21.4 12z"/></svg><span data-k="pill"></span></small></div>
-    <div class="rs-rail" data-k="rail"><i></i><i></i><i></i><i></i><i></i><u data-k="mark"></u></div>
+    <div class="rs-rail" data-k="rail"><i></i><i></i><i></i><i></i><i></i><s data-k="goal"></s><s data-k="tail"></s><u data-k="mark"></u><b data-k="min"></b><b data-k="max"></b></div>
   </div>
   <div class="rs-say"><b data-k="word"></b><span data-k="pips"></span></div>
   <div class="rs-row">${cell('c0')}${cell('c1')}${cell('c2')}<div class="rs-next" data-k="nextBox"><i data-k="arrow"></i><b data-k="next"></b><small>km/h</small></div></div>
@@ -119,6 +145,7 @@ export function mountRespira(root, { strip = () => '', onFrame = () => {} } = {}
     box.classList.toggle('is-land', land);
     box.style.transform = `translate(${x0.toFixed(2)}px, ${y0.toFixed(2)}px) scale(${k.toFixed(4)})`;
     const [cx, cy, r] = land ? [478, 214, 176] : [220, 450, 184];
+    if (m) m.dirty = true;      // las cifras del rango se colocan según el ancho
     onFrame({ cx: (x0 + cx * k) / w, cy: (y0 + cy * k) / h, r: r * k / h });
   }
 
@@ -157,16 +184,24 @@ export function mountRespira(root, { strip = () => '', onFrame = () => {} } = {}
     const mute = !m.hr, z = m.zones[Math.max(0, m.zone - 1)], pill = respiraPill(mute ? 'none' : m.st, m.race);
     text('speed', coma(m.speed));
     text('hr', mute ? '–' : m.hr);
-    // dentro del margen, pero ya en otra zona que la marcada: «Bien» (decir «En zona» chocaría con la raya de al lado)
-    text('pill', mute ? pill.text : `Z${m.zone} · ${pill.cls === 'in' && m.goal && m.zone !== m.goal ? 'Bien' : pill.text}`);
+    // dentro, tu zona; fuera, cuánto te pasas o te falta (en carrera no hay rango que cumplir: manda la meta)
+    const r = pulseRange(m.hr, m.target, m.zones), d = m.race ? 0 : r.diff;
+    text('pill', mute ? pill.text : d ? `${pill.text} · ${d > 0 ? '+' : '−'}${Math.abs(d)}` : `Z${m.zone} · ${pill.text}`);
+    cls(box, 'ranged', 'is-ranged', r.a != null);
+    cls(box, 'over', 'is-over', d > 0);
+    cls(box, 'under', 'is-under', d < 0);
+    if (r.a != null) {
+      const [x0, x1] = rangeLabels(r.a, r.b, box.classList.contains('is-land') ? 226 : 388), p = (v) => `${v.toFixed(1)}%`, x = (v) => `${v.toFixed(1)}px`;
+      css('--a', p(r.a)); css('--ab', p(r.b - r.a)); css('--t', p(r.t0)); css('--tw', p(d ? r.t1 - r.t0 : 0)); css('--x0', x(x0)); css('--x1', x(x1));
+      text('min', m.race ? '' : m.target.min); text('max', m.target.max);
+    }
     attr(box, 'st', 'data-st', pill.cls);
     css('--z', mute ? 'rgba(255,255,255,.45)' : z.color);
     cls(box, 'mute', 'is-mute', mute);
-    if (!mute) css('--mark', `${clamp((m.zone - 1 + clamp((m.hr - z.min) / Math.max(1, z.max - z.min), 0, 1)) * 20, 1, 99).toFixed(1)}%`);
+    if (!mute) css('--mark', `${r.mark.toFixed(1)}%`);
     railEls.forEach((n, i) => {
       if (last[`zc${i}`] !== m.zones[i].color) { last[`zc${i}`] = m.zones[i].color; n.style.setProperty('--k', m.zones[i].color); }
       cls(n, `zy${i}`, 'is-you', !mute && i + 1 === m.zone);
-      cls(n, `zt${i}`, 'is-goal', i + 1 === m.goal);
     });
     respiraCells(m).forEach(([v, u], i) => { text(`c${i}`, v); text(`c${i}U`, u); });
     const soon = !!m.next && m.left <= SOON_SEC && m.running && !m.result;
@@ -195,7 +230,7 @@ export function mountRespira(root, { strip = () => '', onFrame = () => {} } = {}
     /** El pulso de antes (clase retomada): la línea no empieza de cero. list: [[segundo de clase, ppm]] */
     seed(list) { if (Array.isArray(list) && list.length) pulse.splice(0, pulse.length, ...list.map((q) => [Number(q[0]) || 0, Number(q[1]) || 0])); },
     /** datos: { list (tramos para la gráfica), segs: [{ sec, speed, zone }], total, index, at, left, running, speed, spm, hr, st,
-     *  zone, goal, zones, race, km, amrap (getState().amrap) | null, result ({ rounds, extraM, record }) | null,
+     *  zone, target ({ min, max } | null), zones, race, km, amrap (getState().amrap) | null, result ({ rounds, extraM, record }) | null,
      *  next: { speed, color } | null }. En una AMRAP, left y next son los de la parte en curso (trabajo o recupera) */
     update(d) {
       while (pulse.length && pulse[pulse.length - 1][0] > d.at) pulse.pop();      // si la clase vuelve atrás (⏮), la línea también

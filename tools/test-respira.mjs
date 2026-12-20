@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // RITMUP · pruebas de la ayuda para respirar (js/player/respira.js): etiquetas del pulso y su línea sobre la clase.
-import { respiraPill, respiraCells, pulsePath } from '../js/player/respira.js';
+import { respiraPill, respiraCells, pulsePath, pulseRange, rangeLabels } from '../js/player/respira.js';
 import { readFileSync } from 'node:fs';
 
 let passes = 0, failures = 0;
@@ -9,6 +9,7 @@ const pts = (d) => [...d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(
 
 ok(['in', 'high', 'low', 'rising', 'falling', 'wait', undefined].map((s) => respiraPill(s).text).join() === 'En zona,Alto,Bajo,Subiendo,Bajando,Sin pulso,Sin pulso', 'etiquetas del pulso');
 ok(respiraPill('low', true).text === 'Con margen', 'en carrera, por debajo es margen');
+ok(respiraPill('race', true).text === 'Carrera' && respiraPill('race', true).cls === 'in', 'en carrera y sin previsión todavía, ni alto ni bajo');
 
 // Los tres datos: clase normal, AMRAP (por metros y por tiempo) y resultado
 const cells = (m) => respiraCells({ left: 100, spm: 170, km: '2,43', ...m }).map((c) => c.join(' ')).join(' | ');
@@ -20,6 +21,23 @@ ok(cells({ amrap: B }) === '0:40 quedan | 2 hechas | 8:20 tope', cells({ amrap: 
 ok(cells({ amrap: { ...B, rounds: 1 } }).includes('1 hecha |'), 'una ronda, en singular');
 ok(cells({ result: { rounds: 5, extraM: 120, record: true } }) === '5 rondas | Récord tu mejor marca | +120 m de la siguiente', 'el resultado');
 ok(cells({ result: { rounds: 5, extraM: 0, record: false } }) === '5 rondas | 170 pasos/min | 2,43 km', 'resultado redondo y sin récord: ningún hueco vacío');
+
+// Tu rango de pulso: mínimo, máximo y cuánto te pasas (Nacho, 20 dic: «no veo el mínimo y máximo de la zona ni cuánto me paso»)
+{
+  const Z = [[100, 110], [110, 120], [120, 130], [130, 140], [140, 150]].map(([min, max]) => ({ min, max })), T = { min: 130, max: 145 };
+  const r = (hr, t = T) => pulseRange(hr, t, Z);
+  ok(r(135).a === 60 && r(135).b === 90 && r(135).mark === 70 && r(135).diff === 0 && r(135).t1 === 0, 'la raya va del mínimo al máximo de verdad, aunque pase de zona');
+  ok(r(130).diff === 0 && r(145).diff === 0, 'justo en el límite, dentro');
+  ok(r(148).diff === 3 && r(148).t0 === 90 && Math.abs(r(148).t1 - 96) < 1e-9, 'te pasas 3: del máximo a ti');
+  ok(r(121).diff === -9 && Math.abs(r(121).t0 - 42) < 1e-9 && r(121).t1 === 60, 'te faltan 9: de ti al mínimo');
+  ok(r(190).mark === 99 && r(60).mark === 1 && r(190).diff === 45, 'fuera de la barra, en el borde y con su cifra');
+  ok(r(0).mark === null && r(0).diff === 0 && r(0).a === 60, 'sin pulso se ve igual el rango');
+  ok(r(135, null).a === null, 'sin rango, nada que pintar');
+  for (const W of [388, 226]) for (let a = 0; a < 100; a += 4) for (let b = a + 2; b <= 100; b += 7) {
+    const [x, y] = rangeLabels(a, b, W);
+    if (y - x < 61.9 || x < 24 || y > W - 24) ok(false, `cifras del rango montadas o fuera: ${[W, a, b, x, y]}`);
+  }
+}
 
 // La línea
 ok(pulsePath([], 600) === null && pulsePath([[0, 120]], 600) === null && pulsePath([[0, 0], [5, 0]], 600) === null, 'sin dos lecturas no hay línea');

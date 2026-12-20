@@ -15,19 +15,25 @@
 .rs-big b { font-size: 94px; line-height: 74px; height: 74px; font-weight: 700; letter-spacing: -4.5px; }
 .rs-big small { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
 .rs-spd { left: 0; } .rs-spd b { margin-left: -5px; }
-.rs-hr { right: 0; text-align: right; } .rs-hr b { color: var(--z); margin-right: 3px; } .rs-hr small { justify-content: flex-end; color: #fff; }
+.rs-hr { right: 0; text-align: right; } .rs-hr b { color: var(--z); margin-right: 3px; } .rs-hr small { justify-content: flex-end; color: #fff; font-size: 26px; white-space: nowrap; }
+.is-over .rs-hr small, .is-under .rs-hr small { font-size: 31px; font-weight: 700; letter-spacing: -.6px; margin-top: 11px; line-height: 27px; }      /* cuánto te pasas: lo primero que se busca */
 .rs-hr svg { width: 24px; height: 22px; fill: var(--z); flex: none; }
 .rs-in[data-st="high"] .rs-hr small { color: #ff6961; }
 .rs-in[data-st="low"] .rs-hr small { color: #8fdcff; }
 .rs-in.is-mute .rs-hr small { color: rgba(255, 255, 255, .62); }
 .rs-in.is-mute .rs-hr svg, .rs-in.is-mute .rs-rail u { display: none; }
-/* las cinco zonas: la tuya encendida, la que toca con su raya debajo, y tú */
+/* las cinco zonas, con la tuya encendida; debajo, tu rango con su mínimo y su máximo, y lo que te pasas (rojo) o te falta (azul) */
 .rs-rail { position: absolute; left: 0; right: 0; top: 134px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 .rs-rail i { position: relative; height: 10px; border-radius: 3px; background: var(--k); opacity: .30; transition: opacity 300ms ease; }
 .rs-rail i:first-child { border-radius: 5px 3px 3px 5px; } .rs-rail i:nth-child(5) { border-radius: 3px 5px 5px 3px; }
 .rs-rail i.is-you { opacity: 1; }
-.rs-rail i.is-goal::after { content: ''; position: absolute; left: 0; right: 0; top: 15px; height: 3px; border-radius: 2px; background: #fff; }
-.rs-rail i.is-goal { opacity: .55; } .rs-rail i.is-goal.is-you { opacity: 1; }
+.rs-rail s { position: absolute; top: 15px; height: 5px; border-radius: 2.5px; left: var(--a); width: var(--ab); background: #fff; }
+.rs-rail s + s { left: var(--t); width: var(--tw); background: #ff453a; transition: left 700ms ease, width 700ms ease; }
+.is-under .rs-rail s + s { background: #64c8ff; }
+.rs-rail b { position: absolute; top: 25px; left: var(--x0); width: 60px; margin-left: -30px; text-align: center; font-size: 28px; line-height: 28px; font-weight: 700; letter-spacing: -.8px; color: #fff; }
+.rs-rail b + b { left: var(--x1); }
+.is-over .rs-rail b + b { color: #ff6961; } .is-under .rs-rail b:not(b + b) { color: #8fdcff; }
+.rs-in:not(.is-ranged) .rs-rail s, .rs-in:not(.is-ranged) .rs-rail b { display: none; }
 .rs-rail u { position: absolute; top: -5px; left: var(--mark, 0); width: 6px; height: 20px; margin-left: -3px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 3px #000; transition: left 700ms ease; }
 
 /* Bajo el anillo: qué toca. Un punto por pisada */
@@ -68,6 +74,7 @@
 .rs-in.is-land { --m: 62px; width: 956px; height: 440px; }
 .is-land .rs-top { top: 34px; }
 .is-land .rs-rail { left: auto; width: 226px; }
+.is-land .rs-rail b { font-size: 26px; }
 .is-land .rs-say { left: auto; right: var(--m); width: 226px; top: 236px; text-align: left; }
 .is-land .rs-say span { justify-content: flex-start; }
 .is-land .rs-row { right: auto; width: 226px; top: 196px; }
@@ -83,7 +90,14 @@
 .pl.is-respira.is-cd .hud > .hud-lt { opacity: 1 !important; visibility: visible !important; }
 .pl.is-respira .hud, .pl.is-respira .hud-ctl, .pl.is-respira .hud-tools { z-index: 3; }
 .pl.is-respira .hud-tools { top: calc(env(safe-area-inset-top, 0px) + 8px); }
-.pl.is-respira.is-ctl .rs-top { transform: translateY(44px); }
+/* con los mandos fuera, sitio para los botones de arriba sin bajar sobre el anillo */
+.rs-top { transform-origin: 50% 0; }
+.pl.is-respira.is-ctl .rs-top { transform: translateY(40px) scale(.8); }
+.is-land .rs-hr, .is-land .rs-rail { transform-origin: 100% 0; transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+.pl.is-respira.is-ctl .is-land .rs-top { transform: none; }
+.pl.is-respira.is-ctl .is-land .rs-spd { transform: translateY(44px); }
+.pl.is-respira.is-ctl .is-land .rs-hr { transform: translateY(38px) scale(.8); }
+.pl.is-respira.is-ctl .is-land .rs-rail { transform: translateY(11px) scale(.8); }
 .pl.is-respira .rs-row, .pl.is-respira .rs-prof { transition: opacity 220ms ease; }
 .pl.is-respira.is-ctl .rs-row, .pl.is-respira.is-ctl .rs-prof { opacity: 0; }
 .pl.is-respira .hud-tvhint, .pl.is-respira .mo-cap { visibility: hidden; }

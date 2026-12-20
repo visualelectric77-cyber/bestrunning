@@ -2220,8 +2220,12 @@ export function mount(el, { params = {}, query = {} } = {}) {
     }
     const list = engine.getSegments();   // con las velocidades de ahora (lo que hayas tocado o corregido el pulso)
     const zones = hrZones(p.hrMax || hrMaxFromAge(p.age || 46), p.hrRest);
-    let goal = 0;
-    try { goal = race && seg.race ? 0 : segHrTarget(seg)?.zone || 0; } catch { goal = 0; }
+    // el rango que toca: el mismo mínimo y máximo del marcador de siempre. En carrera, de tu máxima − 8 a tu máxima
+    // (y hasta que la guía sabe con qué pulso llegarías a la meta, ni alto ni bajo: «Carrera»)
+    const racing = !!(race && seg.race), top = p.hrMax || hrMaxFromAge(p.age || 46);
+    let target = null;
+    try { target = racing ? { min: top - 8, max: top } : segHrTarget(seg); } catch { target = null; }
+    const st = racing && (!raceView || pb?.dataset.st === 'wait') ? 'race' : pb?.dataset.st || 'wait';
     // AMRAP: «lo que queda» y «lo que viene» son los de la parte en curso (trabajo o recupera), no los del bloque
     const am = s.status !== 'finished' ? s.amrap : null;
     const nx = am && am.capLeft > am.phaseLeftSec ? { speed: am.nextSpeed, zone: am.nextZone } : s.nextSegment;
@@ -2233,7 +2237,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
       list, segs: list, total: list.reduce((a, g) => a + (Number(g.sec) || 0), 0), index: s.segIndex, at,
       left: am ? Math.min(am.phaseLeftSec, am.capLeft) : s.segRemainingReal ?? s.segRemaining, amrap: am, result: res, running: s.status === 'running',
       speed, spm: breathCadence(live, speed),
-      hr: bpm, st: pb?.dataset.st || 'wait', zone, goal, zones, race: !!seg.race,
+      hr: bpm, st, zone, target, zones, race: racing,
       km: refs.km?.textContent || fmt.km(s.distanceKm),
       next: nx ? { speed: nx.speed, color: zoneColor(nx.zone) } : null,
     });
