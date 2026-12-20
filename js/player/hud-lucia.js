@@ -77,7 +77,11 @@ const DATA = `
 /** Respiración POR PASOS: el escenario de Lucía (scene3d/themes/lucia.js) llama a `breathBeat.step(i, cogiendo, soltando)` en
  *  cada pisada (i = paso del ciclo, 0…cogiendo+soltando−1) y el marcador enciende una marca por paso: altas al coger aire,
  *  bajas al soltarlo. Mientras nadie llama (otro escenario, «reducir movimiento»), se queda la cifra «3 · 2». */
-export const breathBeat = { step: null };
+export const breathBeat = {
+  step: null,
+  /** Por dónde va la respiración que se ve en la ayuda (themes/respira.js): { inh, f, lung, step, of, w }. La lee js/player/respira.js. */
+  live: null,
+};
 
 /** Monta el marcador dentro de `root` (el contenedor del HUD de la pantalla de clase). */
 export function mountLuciaHud(root) {

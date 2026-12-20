@@ -1,87 +1,123 @@
-/* RITMUP · pantalla de respiración («El círculo», js/player/respira.js). Para leer corriendo a más de medio metro:
-   ninguna letra por debajo de 24 px y ningún dato por debajo de 60 (medidas del lienzo de 440 × 956, que se escala entero). */
-.rs {
-  --cond: "DIN Condensed", "DINCondensed-Bold", "Avenir Next Condensed", "Arial Narrow", sans-serif;
-  --txt: -apple-system, "SF Pro Display", system-ui, sans-serif;
-  --m: 20px; --w: auto;
-  position: absolute; left: 0; top: 0; z-index: 1; width: 440px; height: 956px;
-  transform-origin: 0 0; pointer-events: none; color: #fff; overflow: hidden;
+/* RITMUP · la ayuda para respirar (js/player/respira.js + scene3d/themes/respira.js). Una capa sobre el lienzo 3D: los datos
+   no llevan placas ni cajas, solo jerarquía. Medidas del lienzo de 440 × 956 (956 × 440), que se escala entero: letra de
+   24 px o más, porque se mira a más de medio metro y corriendo. */
+.rs { position: absolute; inset: 0; z-index: 2; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 260ms ease, visibility 0s 260ms; }
+.pl.is-respira .rs { opacity: 1; visibility: visible; transition: opacity 320ms ease 60ms; }
+.pl.is-respira.is-cd .rs, .pl.is-respira.is-finale .rs { opacity: 0; }
+.rs-in { --m: 26px; position: absolute; left: 0; top: 0; width: 440px; height: 956px; transform-origin: 0 0; color: #fff;
+  font-family: var(--font-display); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+.rs-in b, .rs-in small, .rs-in em { display: block; font-style: normal; white-space: nowrap; }
+.rs-in small { font-size: 24px; line-height: 1; font-weight: 600; letter-spacing: -.2px; color: rgba(255, 255, 255, .62); }
+
+/* Arriba: tu velocidad y tu pulso */
+.rs-top { position: absolute; inset: 0 var(--m) auto; top: 74px; height: 150px; transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+.rs-big { position: absolute; top: 0; }
+.rs-big b { font-size: 94px; line-height: 74px; height: 74px; font-weight: 700; letter-spacing: -4.5px; }
+.rs-big small { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.rs-spd { left: 0; } .rs-spd b { margin-left: -5px; }
+.rs-hr { right: 0; text-align: right; } .rs-hr b { color: var(--z); margin-right: 3px; } .rs-hr small { justify-content: flex-end; color: #fff; }
+.rs-hr svg { width: 24px; height: 22px; fill: var(--z); flex: none; }
+.rs-in[data-st="high"] .rs-hr small { color: #ff6961; }
+.rs-in[data-st="low"] .rs-hr small { color: #8fdcff; }
+.rs-in.is-mute .rs-hr small { color: rgba(255, 255, 255, .62); }
+.rs-in.is-mute .rs-hr svg, .rs-in.is-mute .rs-rail u { display: none; }
+/* las cinco zonas: la tuya encendida, la que toca con su raya debajo, y tú */
+.rs-rail { position: absolute; left: 0; right: 0; top: 134px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.rs-rail i { position: relative; height: 10px; border-radius: 3px; background: var(--k); opacity: .30; transition: opacity 300ms ease; }
+.rs-rail i:first-child { border-radius: 5px 3px 3px 5px; } .rs-rail i:nth-child(5) { border-radius: 3px 5px 5px 3px; }
+.rs-rail i.is-you { opacity: 1; }
+.rs-rail i.is-goal::after { content: ''; position: absolute; left: 0; right: 0; top: 15px; height: 3px; border-radius: 2px; background: #fff; }
+.rs-rail i.is-goal { opacity: .55; } .rs-rail i.is-goal.is-you { opacity: 1; }
+.rs-rail u { position: absolute; top: -5px; left: var(--mark, 0); width: 6px; height: 20px; margin-left: -3px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 3px #000; transition: left 700ms ease; }
+
+/* Bajo el anillo: qué toca. Un punto por pisada */
+.rs-say { position: absolute; left: 0; right: 0; top: 652px; text-align: center; color: #bfe8ff; }
+.rs-in[data-phase="out"] .rs-say { color: #ff7a47; }
+.rs-in[data-phase="off"] .rs-say { color: rgba(255, 255, 255, .7); }
+.rs-say b { font-size: 54px; line-height: 50px; height: 50px; font-weight: 700; letter-spacing: -1.6px; }
+.rs-say span { display: flex; justify-content: center; gap: 9px; height: 10px; margin-top: 9px; }
+.rs-say i { width: 26px; height: 6px; border-radius: 3px; background: currentColor; opacity: .24; }
+.rs-say i.on { opacity: 1; }
+
+/* La clase: lo que queda, tu paso y lo que llevas; antes de cambiar, la velocidad que viene */
+.rs-row { position: absolute; left: var(--m); right: var(--m); top: 744px; height: 70px; }
+.rs-cell { position: absolute; top: 0; transition: opacity 260ms ease; }
+.rs-cell b { font-size: 46px; line-height: 36px; height: 36px; font-weight: 700; letter-spacing: -1.6px; }
+.rs-cell small { margin-top: 9px; }
+.rs-cell:nth-child(1) { left: 0; } .rs-cell:nth-child(2) { left: 0; right: 0; text-align: center; } .rs-cell:nth-child(3) { right: 0; text-align: right; }
+.rs-next { position: absolute; right: 0; top: -6px; display: flex; align-items: baseline; gap: 10px; color: var(--nc); opacity: 0; transform: translateY(8px); transition: opacity 260ms ease, transform 320ms cubic-bezier(.2, .8, .2, 1); }
+.rs-next b { font-size: 66px; line-height: 50px; height: 50px; font-weight: 700; letter-spacing: -2.4px; } .rs-next small { color: inherit; }
+.rs-next i { align-self: center; width: 0; height: 0; border: 12px solid transparent; border-top: 0; border-bottom: 18px solid currentColor; }
+.rs-next i[data-up="0"] { border-bottom: 0; border-top: 18px solid currentColor; }
+.is-soon .rs-cell:nth-child(2), .is-soon .rs-cell:nth-child(3) { opacity: 0; }
+.is-soon .rs-next { opacity: 1; transform: none; }
+
+/* La gráfica de bloques de los mundos (la misma tira, .hud-strip) con tu pulso encima de lo corrido, como en el Resumen */
+.rs-prof { position: absolute; left: var(--m); right: var(--m); top: 846px; height: 76px; }
+.rs-prof .hud-strip { height: 100%; margin: 0; isolation: isolate; }
+.rs-prof .hud-strip::before { content: ''; position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; width: var(--at, 0); background: rgba(0, 0, 0, .52); }      /* lo corrido, atenuado: encima va tu pulso */
+.rs-prof .hud-strip__cur { top: -6px; bottom: 0; width: 3px; z-index: 2; }
+.rs-pulse { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.rs-pulse path { vector-effect: non-scaling-stroke; }
+.rs-pulse__l, .rs-pulse__s { fill: none; stroke: #ff3b5c; stroke-width: 2.75; stroke-linejoin: round; stroke-linecap: round; }
+.rs-pulse__s { stroke: rgba(8, 8, 10, .6); stroke-width: 6; }
+.rs-now { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #fff; border: 3px solid #ff3b5c; box-shadow: 0 0 0 1.5px rgba(8, 8, 10, .6); }
+.rs-prof em { position: absolute; bottom: calc(100% + 1px); transform: translateX(-50%); font-size: 24px; line-height: 1; font-weight: 700; color: #ff8a9e; letter-spacing: -.5px; }
+
+/* Horizontal: el anillo en el centro; a la izquierda la cinta y la clase, a la derecha tu cuerpo */
+.rs-in.is-land { --m: 62px; width: 956px; height: 440px; }
+.is-land .rs-top { top: 34px; }
+.is-land .rs-rail { left: auto; width: 226px; }
+.is-land .rs-say { left: auto; right: var(--m); width: 226px; top: 236px; text-align: left; }
+.is-land .rs-say span { justify-content: flex-start; }
+.is-land .rs-row { right: auto; width: 226px; top: 196px; }
+.is-land .rs-cell:nth-child(2) { left: auto; text-align: right; }
+.is-land .rs-cell:nth-child(3) { left: 606px; right: auto; width: 226px; top: 166px; text-align: right; opacity: 1 !important; }
+.is-land .rs-cell:nth-child(3) b, .is-land .rs-cell:nth-child(3) small { display: inline-block; margin: 0 0 0 8px; }
+.is-land .rs-cell:nth-child(3) b { font-size: 40px; letter-spacing: -1.4px; }      /* «13:07 tope» cabe junto a la X */
+.is-land .rs-next b { font-size: 50px; line-height: 44px; height: 44px; } .is-land .rs-next { gap: 7px; } .is-land .rs-next small { display: none; }
+.is-land .rs-prof { right: auto; width: 226px; top: 318px; height: 88px; }
+
+/* Con la ayuda abierta, el marcador del mundo se aparta entero; quedan los mandos (al tocar), lo que hay que contestar y el candado */
+.pl.is-respira .hud > :not(.hud-check):not(.hud-lockbar):not(.hud-ctl):not(.hud-tools):not(.hud-test) { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
+.pl.is-respira.is-cd .hud > .hud-lt { opacity: 1 !important; visibility: visible !important; }
+.pl.is-respira .hud, .pl.is-respira .hud-ctl, .pl.is-respira .hud-tools { z-index: 3; }
+.pl.is-respira .hud-tools { top: calc(env(safe-area-inset-top, 0px) + 8px); }
+.pl.is-respira.is-ctl .rs-top { transform: translateY(44px); }
+.pl.is-respira .rs-row, .pl.is-respira .rs-prof { transition: opacity 220ms ease; }
+.pl.is-respira.is-ctl .rs-row, .pl.is-respira.is-ctl .rs-prof { opacity: 0; }
+.pl.is-respira .hud-tvhint, .pl.is-respira .mo-cap { visibility: hidden; }
+.pl.is-respira .hud-ctl { grid-area: auto; position: absolute; left: 16px; right: 16px; bottom: calc(var(--safe-b) + 44px); margin: 0; }
+.pl.is-respira .hud-tools [data-act="exit"], .pl.is-respira .hud-tools [data-act="quit"] { visibility: hidden; }      /* una sola X: la que cierra la ayuda */
+@media (orientation: landscape) { .pl.is-respira .hud-ctl { left: max(16px, env(safe-area-inset-left, 0px)); right: auto; bottom: 34px; } }
+/* el fundido entre el mundo y la ayuda */
+.pl-world { transition: opacity 200ms ease; }
+.pl.is-rs-swap .pl-world { opacity: 0 !important; }
+.pl.is-rs-swap .pl-bg { background: #000; } .pl.is-rs-swap .pl-bg > * { opacity: 0; }
+
+/* EL BOTÓN: siempre a la vista corriendo, en el mismo sitio en todos los mundos. El mismo abre y cierra */
+.rs-btn { position: absolute; z-index: 4; left: max(14px, env(safe-area-inset-left, 0px)); top: 57%; width: 60px; height: 60px; margin-top: -30px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+  background: rgba(14, 16, 20, .62); border: 1px solid rgba(255, 255, 255, .18); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); transition: opacity 220ms ease, transform 160ms var(--ease-out), background-color 200ms ease; -webkit-tap-highlight-color: transparent; }
+.rs-btn[hidden] { display: none; }
+.rs-btn::before { content: ''; position: absolute; inset: -12px; border-radius: 50%; }      /* corriendo se acierta peor: 84 px de diana */
+.rs-btn:active { transform: scale(.94); }
+.rs-btn svg { width: 34px; height: 34px; }
+.rs-btn .rs-btn__x { display: none; width: 26px; height: 26px; }
+.pl.is-respira .rs-btn { top: 64.5%; background: rgba(255, 255, 255, .12); }
+.pl.is-respira .rs-btn__x { display: block; } .pl.is-respira .rs-btn__l { display: none; }
+.pl.is-cd .rs-btn, .pl.is-finale .rs-btn, .pl.is-locked .rs-btn, .pl:not(.has-3d) .rs-btn { opacity: 0; pointer-events: none; }
+.pl.has-rs.is-bcast .hud-breath--side:not([hidden]) { display: none; }      /* el botón ocupa su sitio */
+@media (orientation: landscape) {
+  .rs-btn, .pl.is-respira .rs-btn { left: auto; right: 50%; margin-right: -240px; top: auto; bottom: max(16px, env(safe-area-inset-bottom, 0px)); margin-top: 0; }
 }
-.rs[hidden] { display: none; }
-.rs b { display: block; font: 700 66px/.76 var(--cond); font-variant-numeric: tabular-nums; white-space: nowrap; padding-top: .06em; }
-.rs small { display: block; font: 700 24px/1 var(--txt); letter-spacing: -.3px; color: rgba(255, 255, 255, .84); white-space: nowrap; margin-top: 7px; }
-.rs-ring { position: absolute; left: 20px; top: 246px; width: 400px; height: 400px; }
+@media (prefers-reduced-motion: reduce) { .rs, .rs-top, .rs-next, .rs-rail u, .pl-world { transition-duration: 1ms !important; } }
 
-/* Pulso y zona */
-.rs-hr { position: absolute; left: var(--m); right: var(--m); top: 55px; }
-.rs-hr__row { display: flex; align-items: flex-end; }
-.rs b.rs-hr__n { font-size: 142px; color: var(--z); margin-left: -3px; }
-.rs-heart { width: 36px; height: 33px; fill: var(--z); margin: 0 0 77px 12px; }
-.rs-hr__z { margin-left: auto; display: grid; justify-items: end; gap: 10px; }
-.rs-hr__z b { font-size: 64px; color: var(--z); }
-.rs-hr__z em { font: 800 32px/1 var(--txt); letter-spacing: -.5px; border-radius: 12px; padding: 9px 14px 10px; white-space: nowrap; background: #3a3a3c; color: #fff; }
-.rs-hr__z em.is-in { background: #30d158; color: #04210d; }
-.rs-hr__z em.is-high { background: #ff453a; color: #fff; }
-.rs-hr__z em.is-low { background: #64d2ff; color: #03202c; }
-.rs-hr__z em.is-move { background: #fff; color: #000; }
-.rs-bar { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-top: 24px; height: 42px; }
-.rs-bar i { position: relative; display: grid; place-items: center; font: 800 30px/1 var(--txt); background: color-mix(in srgb, var(--k) 30%, #000); color: color-mix(in srgb, var(--k) 55%, #fff); }
-.rs-bar i:first-child { border-radius: 12px 0 0 12px; }
-.rs-bar i:nth-child(5) { border-radius: 0 12px 12px 0; }
-.rs-bar i.is-you { background: var(--k); color: #000; }
-.rs-bar i.is-goal::after { content: ''; position: absolute; left: 0; right: 0; bottom: -11px; height: 7px; border-radius: 3.5px; background: #fff; }
-.rs-bar u { position: absolute; left: var(--mark, 0); top: -20px; width: 30px; height: 18px; margin-left: -15px; background: #fff; clip-path: polygon(0 0, 100% 0, 50% 100%); }
-.rs.is-mute .rs-hr__n { margin-left: 1px; }
-.rs.is-mute .rs-heart, .rs.is-mute .rs-bar u { display: none; }
-
-/* Velocidad y pasos, en las esquinas de arriba del círculo */
-.rs-top > div { position: absolute; top: 260px; left: var(--m); }
-.rs-top > div:last-child { left: auto; right: var(--m); text-align: right; }
-
-/* Respiración */
-.rs-word { position: absolute; left: 0; right: 0; top: 628px; text-align: center; color: var(--c); }
-.rs-word b { font-size: 116px; letter-spacing: -1px; }
-
-/* Lo que queda, fijo; a su lado, los demás datos por turnos (lo que viene, en su color) */
-.rs-tot { position: absolute; left: var(--m); right: var(--m); top: 746px; display: grid; grid-template-columns: 1fr 1fr 1fr; }
-.rs-tot > div:nth-child(2) { text-align: center; }
-.rs-tot > div:nth-child(3) { text-align: right; }
-.rs-tot > .is-hot b, .rs-tot > .is-hot small { color: var(--nc); }
-.rs-graph { position: absolute; left: var(--m); top: 842px; width: 400px; height: 98px; }
-
-/* Horizontal: pulso a la izquierda, círculo en el centro, respiración y carrera a la derecha */
-.rs.is-land { --m: 58px; width: 956px; height: 440px; }
-.is-land .rs-ring { left: 258px; top: 0; width: 440px; height: 440px; }
-.is-land .rs-hr { right: auto; width: 222px; top: 20px; }
-.is-land .rs-hr__row { flex-wrap: wrap; }
-.is-land b.rs-hr__n { font-size: 150px; }
-.is-land .rs-heart { margin-bottom: 80px; }
-.is-land .rs-hr__z { width: 100%; margin: 16px 0 0; display: flex; align-items: center; justify-content: space-between; gap: 0; }
-.is-land .rs-hr__z b { font-size: 52px; }
-.is-land .rs-hr__z em { font-size: 24px; padding: 7px 9px 8px; border-radius: 10px; }
-.is-land .rs-bar { margin-top: 30px; height: 44px; }
-.is-land .rs-top { position: absolute; left: var(--m); width: 222px; bottom: 20px; display: flex; justify-content: space-between; }
-.is-land .rs-top > div { position: static; }
-.is-land .rs-top b, .is-land .rs-tot b { font-size: 62px; }
-.is-land .rs-word { left: auto; right: var(--m); width: 222px; top: 20px; text-align: left; }
-.is-land .rs-word b { font-size: 118px; }
-.is-land .rs-tot { left: auto; width: 222px; top: 152px; grid-template-columns: 1fr 1fr; }
-.is-land .rs-tot > div:nth-child(2) { text-align: right; }
-.is-land .rs-tot > div:nth-child(3) { display: none; }
-.is-land .rs-graph { left: auto; right: var(--m); width: 222px; top: 256px; height: 166px; }
-
-/* Corriendo manda el círculo. Un toque, la pausa y las cuentas atrás enseñan el marcador de siempre, con todos sus botones. */
-.pl.is-respira .pl-bg { background: #000; }
-.pl.is-respira[data-status="running"]:not(.is-ctl):not(.is-cd):not(.is-finale) .pl-bg,
-.pl.is-respira[data-status="running"]:not(.is-ctl):not(.is-cd):not(.is-finale) .hud-tvhint { visibility: hidden; }
-.pl.is-respira[data-status="running"]:not(.is-ctl):not(.is-cd):not(.is-finale) .hud > :not(.hud-check):not(.hud-lockbar) { visibility: hidden !important; pointer-events: none !important; }
-/* «¿Cómo vas?», grande y abajo, sobre lo que menos falta hace en ese momento */
-.pl.is-respira[data-status="running"]:not(.is-ctl) .hud-check {
-  grid-area: auto; position: absolute; left: 16px; right: 16px; bottom: calc(var(--safe-b) + 12px); width: auto; margin: 0; padding: 14px; background: #1c1c1e;
-  grid-template-rows: auto 76px; gap: 10px; max-width: 560px; margin-inline: auto;
-}
-.pl.is-respira[data-status="running"]:not(.is-ctl) .hud-check__q { font-size: 24px; letter-spacing: 0; text-transform: none; color: #fff; }
-.pl.is-respira[data-status="running"]:not(.is-ctl) .hud-check__b { font-size: 24px; }
-/* Bloqueada: solo el candado, abajo a la derecha; la explicación, si tocas sin mantener */
-.pl.is-respira[data-status="running"]:not(.is-ctl) .hud-lockbar { grid-area: auto; position: absolute; right: 16px; bottom: calc(var(--safe-b) + 10px); padding: 0; flex-direction: row-reverse; }
-.pl.is-respira[data-status="running"]:not(.is-ctl) .hud-lockbar__hint:not(.is-nudge) { display: none; }
+/* «¿Cómo vas?», grande y abajo */
+.pl.is-respira .hud-check { grid-area: auto; position: absolute; z-index: 5; left: 16px; right: 16px; bottom: calc(var(--safe-b) + 12px); width: auto; margin: 0; padding: 14px; background: #1c1c1e;
+  grid-template-rows: auto 76px; gap: 10px; max-width: 560px; margin-inline: auto; }
+.pl.is-respira .hud-check__q { font-size: 24px; letter-spacing: 0; text-transform: none; color: #fff; }
+.pl.is-respira .hud-check__b { font-size: 24px; }
+/* el candado, en el sitio de la X (que con la pantalla bloqueada no está) */
+.pl.is-respira .hud-lockbar { grid-area: auto; position: absolute; left: max(14px, env(safe-area-inset-left, 0px)); right: auto; top: 64.5%; bottom: auto; margin: 0; transform: translateY(-50%); padding: 0; justify-content: flex-start; }
+@media (orientation: landscape) { .pl.is-respira .hud-lockbar { left: auto; right: 50%; margin-right: -240px; top: auto; bottom: max(16px, env(safe-area-inset-bottom, 0px)); transform: none; flex-direction: row-reverse; } }
+.pl.is-respira .hud-lockbar__hint:not(.is-nudge) { display: none; }

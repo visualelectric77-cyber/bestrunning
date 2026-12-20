@@ -564,11 +564,12 @@ export function mount(el, { params = {}, query = {} } = {}) {
     } catch { dynChanges = []; dynLoad = []; }
   }
 
-  // Guía de respiración: su pantalla, «El círculo» (js/player/respira.js): sin mundo 3D (va en 2D) ni marcadores de mundo. En el test VAM,
-  // las AMRAP y «Ruta real» sigue el marcador de siempre, con el punto que late: ahí hace falta lo que enseña cada uno.
-  const respiraOn = breathOn && !workout.isTest && !workout.segments.some((g) => g && g.amrap) && !workout.realroute && !rrMapOn();
-  if (respiraOn) visuals.quality = 'off';   // (copia de esta clase: no se guarda)
-  let respira = null;         // { update, destroy } de «El círculo»
+  // Ayuda para respirar (js/player/respira.js + scene3d/themes/respira.js): una pantalla con Lucía en 3D que se abre y se
+  // cierra con un toque sobre el mundo de la clase, el que sea. Necesita la escena 3D: ni con YouTube ni en «Ruta real».
+  const respiraOn = breathOn && !workout.realroute && !workout.isTest;
+  let respira = null;         // { update, show, layout, destroy } de la capa de datos (guarda tu pulso aunque esté cerrada)
+  let respiraOpen = false;
+  let respiraBusy = false;
 
   /* ── Carrera en la cinta (workout.race, js/training/race.js): los km cuentan desde la SALIDA, no desde el
      calentamiento; avisos de salida, mitad, último km y meta con el tiempo de carrera. ── */
@@ -1401,10 +1402,12 @@ export function mount(el, { params = {}, query = {} } = {}) {
     luciaMk = null;
     try { respira?.destroy(); } catch { /* ya no está */ }
     respira = null;
-    if (respiraOn && !ytLive && refs.hud) {
+    respiraOpen = false;
+    if (respiraOn && !ytLive && !rrMapOn() && refs.hud) {
       try {
-        respira = mountRespira(root, { before: refs.hud, visible: respiraShown });
-        root.classList.add('is-respira');
+        respira = mountRespira(root, { strip: stripSvg, onFrame: (f) => sceneEvent('frame', f) });
+        root.insertAdjacentHTML('beforeend', respiraBtnHtml());
+        root.classList.add('has-rs');
       } catch (err) { respira = null; reportOnce(err); }
     }
     if (luciaHud && !boxHud && refs.hud) {
@@ -1897,7 +1900,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     cancel(preT);
     preT = null;
     if (!liveMounted()) {
-      preT = later(() => { preT = null; if (!liveMounted()) scall('setRunning', false); }, 1200);
+      preT = later(() => { preT = null; if (!liveMounted()) scall('setRunning', false); respiraPrepare(); }, 1200);
       return;
     }
     if (sceneCanvas && sceneCanvas.parentNode !== refs.world) refs.world.replaceChildren(sceneCanvas);
@@ -1930,6 +1933,11 @@ export function mount(el, { params = {}, query = {} } = {}) {
     } catch { /* depuración opcional */ }
   }
 
+  /** La ayuda para respirar se deja montada (Lucía y su anillo) mientras te preparas: luego se abre al instante. */
+  function respiraPrepare() {
+    if (respiraOn && scene && !disposed && ytBg !== 'youtube') { try { scene.prepareAside?.('respira')?.catch?.(() => {}); } catch { /* se intentará al abrirla */ } }
+  }
+
   function setupScene() {
     // (el escenario ya llega en createScene3D({ theme }); si falló y el núcleo cayó a 'blank', no se reintenta aquí)
     // §15.3: nada de máscaras que recorten el fondo — los rectángulos del HUD son solo información de composición
@@ -1942,6 +1950,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     computeDrops();
     pushHudRects();
     startSceneLoop();
+    later(respiraPrepare, 1500);
     // ventana 3D (laboratorio): se enciende con la escena, sin depender de la cámara ni de «Sigue tu cabeza»
     scall('setHeadWindow', headWindowWanted(), headWindowGainPref());
     startHead();
@@ -2158,42 +2167,86 @@ export function mount(el, { params = {}, query = {} } = {}) {
       sceneEvent('breath', { id: p.id, in: p.in, out: p.out, per: Math.round(per * 100) / 100 });
     }
     const t = Number(s.totalElapsed) || 0;
-    // (con «El círculo» no se dice: el patrón se ve, y Nacho no quiere la respiración por encima de la música)
+    // (con la ayuda a un toque no se dice: se ve, y Nacho no quiere la respiración por encima de la música)
     if (!respira && breathShouldSpeak(breathSt, p, { t, segElapsed: Number(s.segElapsed) || 0, segSec: Number(seg.sec) || 0 })) {
       breathSt = breathSpoken(breathSt, p, t);
       coachCall('say', 'breath', { id: p.id });
     }
   }
-  /** ¿Se ve «El círculo»? Corriendo, sí; con los controles a la vista, en pausa, en las cuentas atrás o al acabar, no. */
-  function respiraShown() {
-    return !!root && cache.status === 'running' && !cache.ctl && !countingDown && !finale && !root.classList.contains('is-cd');
+  function respiraBtnHtml() {
+    return `<button class="rs-btn" data-act="respira" aria-pressed="false" aria-label="Ayuda para respirar">
+      <svg class="rs-btn__l" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 4.5v10.2M17 14.7l-3.4 2.9M17 14.7l3.4 2.9"/><path d="M13.6 10.4c0-1.7-2.4-2.3-3.7-.6C6.700 14 4.500 19.500 4.500 24.600c0 3.600 2.200 4.900 5 4 3-.9 4.100-2 4.100-4.700z"/><path d="M20.400 10.400c0-1.700 2.400-2.300 3.700-.6 3.200 4.200 5.400 9.700 5.400 14.800 0 3.600-2.200 4.900-5 4-3-.9-4.100-2-4.100-4.700z"/></svg>
+      <svg class="rs-btn__x" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l14 14M20 6L6 20"/></svg>
+    </button>`;
   }
-  /** «El círculo»: lo mismo que calcula el marcador de siempre (pulso, estado, distancia…), para la pantalla de respiración. */
+  /** Abre o cierra la ayuda para respirar. El mundo se aparca y vuelve tal cual; la clase, la voz y la música siguen igual. */
+  async function respiraSet(open, { now = false } = {}) {
+    if (!respira || !scene || !root || typeof scene.setAside !== 'function') return;
+    if (open === respiraOpen || (respiraBusy && !now)) return;
+    respiraBusy = true;
+    respiraOpen = open;
+    const r0 = root;
+    root.querySelector('.rs-btn')?.setAttribute('aria-pressed', String(open));
+    root.querySelector('.rs-btn')?.setAttribute('aria-label', open ? 'Cerrar la ayuda para respirar' : 'Ayuda para respirar');
+    try {
+      if (!now) { r0.classList.add('is-rs-swap'); await new Promise((ok) => { later(ok, reducedMotion() ? 10 : 200); }); }
+      if (disposed || root !== r0) return;
+      const ok = await scene.setAside(open ? 'respira' : null);
+      if (disposed || root !== r0) return;
+      const on = open && ok && respiraOpen;      // (si la clase acabó mientras se abría, manda el final)
+      if (open && !on) respiraOpen = false;
+      r0.classList.toggle('is-respira', on);
+      respira?.show(on);
+      if (engine) { cache.rsEv = ''; respiraSync(engine.getState()); }
+      scheduleHudRects();
+    } catch (err) { respiraOpen = false; r0.classList.remove('is-respira'); respira?.show(false); reportOnce(err); } finally {
+      respiraBusy = false;
+      r0.classList.remove('is-rs-swap');
+    }
+  }
+  /** Lo mismo que calcula el marcador de siempre (pulso, estado, distancia…), para la ayuda. También cerrada: va guardando tu pulso. */
   function respiraSync(s) {
     const seg = s.segment;
-    if (!seg) return;
-    const list = engine.getSegments();   // con las velocidades de ahora (lo que hayas tocado o corregido el pulso)
-    let total = 0;
-    const segs = list.map((g) => { const o = { t0: total, sec: Number(g.sec) || 0, speed: Number(g.speed) || 0 }; total += o.sec; return o; });
-    const prev = list[s.segIndex - 1] || null;
+    if (!seg || !respira) return;
     const p = getState().profile || {};
     const pb = refs.pulse;
     const bpm = pb && !pb.hidden ? Number(refs.pulseNum?.textContent) || 0 : 0;
+    const at = Number(s.totalElapsed) || 0;
+    if (!respiraOpen && cache.rsAt != null && Math.abs(at - cache.rsAt) < 2) return;
+    cache.rsAt = at;
+    if (!cache.rsSeed) {      // al retomar una clase, su línea de pulso sigue donde iba
+      cache.rsSeed = 1;
+      try { if (at > 30) respira.seed(nb.hrFields({ startedAt: s.startedAt, endedAt: Date.now(), skips, timeline }, p)?.hrSeries); } catch { /* empieza ahora */ }
+    }
+    const list = engine.getSegments();   // con las velocidades de ahora (lo que hayas tocado o corregido el pulso)
     const zones = hrZones(p.hrMax || hrMaxFromAge(p.age || 46), p.hrRest);
     let goal = 0;
     try { goal = race && seg.race ? 0 : segHrTarget(seg)?.zone || 0; } catch { goal = 0; }
-    const nx = s.nextSegment;
+    // AMRAP: «lo que queda» y «lo que viene» son los de la parte en curso (trabajo o recupera), no los del bloque
+    const am = s.status !== 'finished' ? s.amrap : null;
+    const nx = am && am.capLeft > am.phaseLeftSec ? { speed: am.nextSpeed, zone: am.nextZone } : s.nextSegment;
+    const res = !am && boxRes && performance.now() < boxRes.until ? { rounds: boxRes.data.rounds, extraM: boxRes.data.extraM, record: boxRes.isRecord } : null;
+    const speed = s.currentSpeed || seg.speed;
+    const live = speedTrack ? Number(speedTrack.view(Date.now())?.cadence) || 0 : 0;
+    const zone = bpm ? clamp(hrZoneOf(bpm, p) || 1, 1, 5) : 0;
     respira.update({
-      segs, total, index: s.segIndex, at: Number(s.totalElapsed) || 0,
-      left: s.segRemainingReal ?? s.segRemaining, elapsed: Number(s.segElapsed) || 0,
-      speed: s.currentSpeed || seg.speed,
-      spm: breathCadence(speedTrack ? Number(speedTrack.view(Date.now())?.cadence) || 0 : 0, s.currentSpeed || seg.speed),
-      pattern: breathPattern(seg.zone),
-      hr: bpm, st: pb?.dataset.st || 'wait', zone: bpm ? clamp(hrZoneOf(bpm, p) || 1, 1, 5) : 0, goal, zones, race: !!seg.race,
-      km: refs.km?.textContent || fmt.km(s.distanceKm), pace: refs.pace?.textContent || '–:––', kcal: refs.kcal?.textContent || '0',
-      incline: treadmill.hasIncline ? Number(seg.incline) || 0 : null, prevIncline: prev ? Number(prev.incline) || 0 : null,
-      next: nx ? { speed: nx.speed, incline: Number(nx.incline) || 0, color: zoneColor(nx.zone) } : null,
+      list, segs: list, total: list.reduce((a, g) => a + (Number(g.sec) || 0), 0), index: s.segIndex, at,
+      left: am ? Math.min(am.phaseLeftSec, am.capLeft) : s.segRemainingReal ?? s.segRemaining, amrap: am, result: res, running: s.status === 'running',
+      speed, spm: breathCadence(live, speed),
+      hr: bpm, st: pb?.dataset.st || 'wait', zone, goal, zones, race: !!seg.race,
+      km: refs.km?.textContent || fmt.km(s.distanceKm),
+      next: nx ? { speed: nx.speed, color: zoneColor(nx.zone) } : null,
     });
+    if (!respiraOpen) return;
+    // a la Lucía de la ayuda: el patrón del tramo, tu pulso y tu cadencia (en los mundos sin Lucía nadie más se lo manda)
+    const pat = breathPattern(seg.zone), spm = breathCadence(live, speed);
+    const key = `${pat.id}:${bpm}:${zone}:${live}`;
+    cache.rsN = (cache.rsN || 0) + 1;
+    if (cache.rsEv === key && cache.rsN % 16) return;
+    cache.rsEv = key;
+    sceneEvent('breath', { id: pat.id, in: pat.in, out: pat.out, per: Math.round(breathPeriodSec(pat, spm) * 100) / 100 });
+    sceneEvent('hr', { bpm, zone, hrMax: Number(p.hrMax) || 0, st: bpm ? pb?.dataset.st || '' : '' });
+    sceneEvent('cadence', { spm });
   }
   /** Mundo Lucía: la coach (una robot) corre de frente en el centro de la pantalla, así que la clase lleva un marcador
    *  compacto que deja libre el centro. Con YouTube o sin 3D no hay mundo: el marcador de siempre.
@@ -3083,7 +3136,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
       ytLive = true; ytSession = true; musicOn = false; tvOn = false; root?.classList.remove('is-bcast', 'is-box', 'is-lucia');
       if (boxHud) { try { boxHud.destroy(); } catch { /* ya no está */ } boxHud = null; }
       if (luciaMk) { try { luciaMk.destroy(); } catch { /* ya no está */ } luciaMk = null; }
-      if (respira) { try { respira.destroy(); } catch { /* ya no está */ } respira = null; root?.classList.remove('is-respira'); }
+      if (respira) { try { respira.destroy(); } catch { /* ya no está */ } respira = null; root?.classList.remove('is-respira', 'has-rs'); root?.querySelector('.rs-btn')?.remove(); }
     }
     else if (ytBg === 'youtube') ytBg = 'world'; // «Vídeo de YouTube» sin enlace: la clase de siempre
     unlockAudioNow();
@@ -3942,6 +3995,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     // Soltar el dedo tras la pulsación larga de ♪ (que ya abrió «Sonido») no apaga la música
     if (act === 'music' && performance.now() - sndHeldAt < 1200) { sndHeldAt = -1e9; return; }
     if (act === 'est') { showEstDetail(); return; }
+    if (act === 'respira') { haptic('light'); respiraSet(!respiraOpen); return; }
     if (cache.status === 'running' && act !== 'toggle') showCtl();
     if (act === 'toggle') onToggle();
     else if (act === 'tv') toggleTv();
@@ -5467,6 +5521,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     releaseWakeLock();
     clearNowPlaying();
     // Plano final sobrio de la escena (~3 s) mientras el rótulo final resume la sesión
+    respiraSet(false, { now: true });      // el final de la clase es el de su mundo
     sceneEvent('finish', { durationMs: luciaInScene() ? FINISH_LUCIA_MS : FINISH_MS });
     stopHead();
     showDone(session);
@@ -5584,8 +5639,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     flushSound();
     disposed = true;
     destroyScene();
-    try { respira?.destroy(); } catch { /* ya no está */ }
-    respira = null;
+    try { respira?.destroy(); respira = null; } catch { /* ya no está, o la clase no llegó a existir */ }
     try { rrHide(); } catch { /* sin mapa */ }
     mo('destroy');
     motion = null;

@@ -1,306 +1,212 @@
-// RITMUP · pantalla de respiración («El círculo»): para controlar tres cosas corriendo, zonas de pulso, respiración y
-// técnica. Lucía corre de frente, como un espejo, a tu cadencia, dentro de un anillo que hace de pulmón: se llena al
-// coger aire y se vacía al soltarlo, al ritmo de js/training/breath.js. El reloj no mide la respiración: esto guía.
-// Se mira a más de medio metro y sin tiempo de leer: pocos datos y enormes; lo que pide la app lo dice la voz.
-// Es muda (la música manda) y no usa WebGL. Estilos en css/respira.css; laboratorio en tools/respira-lab/.
-//   respiraSlots(datos, t, horizontal) → los dos huecos que van por turnos (puro; se prueba en tools/test-respira.mjs)
-//   createSteps() → { tick(dt, spm, patrón) }: pasos y respiración continuos aunque cambien la cadencia o el tramo (puro)
-//   mountRespira(raíz, { visible }) → { update(datos), destroy() }: crea el DOM y anima solo mientras se ve
+// RITMUP · la ayuda para respirar: la capa de datos. Se abre con un toque sobre cualquier mundo 3D, cuando notas que no
+// estás respirando bien, y se cierra con otro en el mismo sitio. Lucía y el anillo son 3D (scene3d/themes/respira.js);
+// aquí va lo que se lee: arriba tu velocidad y tu pulso (donde los tiene el marcador de Lucía), bajo el anillo qué toca
+// hacer, y abajo la clase, con LA MISMA gráfica de bloques de los mundos y tu pulso encima de lo corrido, como en el
+// Resumen. Se mira a más de medio metro: letra de 24 px o más y cifras grandes. Muda: la música manda.
+//   respiraPill(estado) · pulsePath(puntos, …) → puro (tools/test-respira.mjs)
+//   mountRespira(raíz, { strip, onFrame }) → { el, update(datos), show(on), layout(), reset(), destroy() }
+import { breathBeat } from './hud-lucia.js';
 
-const SPRITE = './assets/respira/lucia.webp';
-const COLS = 6, FRAMES = 24;         // 24 fotogramas = dos pasos
-const FRAME0 = 22;                   // fotograma en el que pisa al empezar un paso
-export const SOON_SEC = 12;          // desde aquí, uno de los huecos enseña la velocidad que viene
-const FRESH_SEC = 6;                 // tras cambiar la cuesta, se ve la nueva este rato
-
+export const SOON_SEC = 12;          // desde aquí, la fila de datos enseña la velocidad que viene
 const coma = (v, d = 1) => (Number(v) || 0).toFixed(d).replace('.', ',');
 const clock = (sec) => { const s = Math.max(0, Math.ceil((Number(sec) || 0) - 1e-6)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const pct = (v) => `${coma(v).replace(',0', '')} %`;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const smooth = (u) => u * u * (3 - 2 * u);
-const mix = (a, b, k) => { const n = (h, i) => parseInt(h.slice(i, i + 2), 16); return [1, 3, 5].map((i) => Math.round(n(a, i) + (n(b, i) - n(a, i)) * k)).join(','); };
 
-/**
- * Los dos huecos por turnos: [{ v, u, hot? }, { v, u, hot? }]. Cada 8 s en vertical (de dos en dos) y 5 s en horizontal
- * (solo cabe el primero). Lo que hay que tocar en la cinta manda sobre el turno: antes de cambiar de tramo, la velocidad
- * que viene (y la cuesta si cambia); recién cambiada la cuesta, la nueva.
- */
-export function respiraSlots(m, t = 0, land = false) {
-  const every = land ? 5 : 8;
-  const n = Math.floor(Math.max(0, t) / every) * (land ? 1 : 2);
-  const all = [
-    { v: m.km, u: 'km' }, { v: m.pace, u: 'min/km' }, { v: m.kcal, u: 'kcal' },
-    ...(m.incline == null ? [] : [{ v: pct(m.incline), u: 'cuesta' }]),   // (solo si la cinta tiene inclinación)
-  ];
-  const a = all[n % all.length], b = all[(n + 1) % all.length];
-  const nx = m.next;
-  if (nx && m.left <= SOON_SEC) {
-    const sp = { v: coma(nx.speed), u: 'luego', hot: true };
-    const inc = m.incline != null && (Number(nx.incline) || 0) !== (Number(m.incline) || 0) ? { v: pct(nx.incline), u: 'cuesta', hot: true } : null;
-    if (land) return [inc && Math.floor(Math.max(0, m.left) / 3) % 2 ? inc : sp, b];
-    return [sp, inc || { v: m.pace, u: 'min/km' }];
-  }
-  if (m.incline != null && m.prevIncline != null && m.elapsed < FRESH_SEC && Number(m.prevIncline) !== (Number(m.incline) || 0)) {
-    return [{ v: pct(m.incline), u: 'cuesta', hot: true }, { v: m.km, u: 'km' }];
-  }
-  return [a, b];
-}
-
-/** Etiqueta del pulso a partir del estado que ya calcula el reproductor (data-st del pulso grande). */
+/** Cómo va el pulso, en palabras (data-st del pulso grande del reproductor). */
 export function respiraPill(st, race = false) {
   if (st === 'in') return { text: race ? 'Bien' : 'En zona', cls: 'in' };
   if (st === 'high') return { text: 'Alto', cls: 'high' };
-  if (st === 'low') return { text: race ? 'Margen' : 'Bajo', cls: 'low' };
+  if (st === 'low') return { text: race ? 'Con margen' : 'Bajo', cls: 'low' };
   if (st === 'rising') return { text: 'Subiendo', cls: 'move' };
   if (st === 'falling') return { text: 'Bajando', cls: 'move' };
-  return { text: 'Sin señal', cls: 'none' };
+  return { text: 'Sin pulso', cls: 'none' };
 }
 
 /**
- * Pasos y respiración, sumando a cada fotograma: si la cadencia del reloj baila, el círculo no salta; y si cambia el
- * tramo, el patrón nuevo entra al acabar la respiración en curso.
+ * Tu pulso sobre la clase, con el criterio de la gráfica del Resumen (watch-hr.js → hrOverlaySvg): suavizado ligero,
+ * escala a tus valores (30 ppm como mínimo) y la línea cortada donde no hubo señal.
+ * puntos: [[segundo, ppm | 0]]. Devuelve { line, area, max: { x, y, v } } en un lienzo W × H, o null si aún no hay línea.
  */
-export function createSteps() {
-  let gait = 0, at = 0, p = null, rate = 0;
-  return {
-    tick(dt, spm, next) {
-      if (!p) p = next;
-      rate = rate ? rate + (spm - rate) * Math.min(1, dt * 1.5) : spm;
-      const d = dt * rate / 60;
-      gait = (gait + d) % 2;
-      at += d;
-      const n = p.in + p.out;
-      if (at >= n) { at = (at - n) % (next.in + next.out); p = next; }
-      const inh = at < p.in;
-      const of = inh ? p.in : p.out;
-      const f = (inh ? at : at - p.in) / of;
-      return { gait, pattern: p, inh, of, f, lung: inh ? f : 1 - f, step: at % 1 };
-    },
-  };
+export function pulsePath(points, total, { W = 1000, H = 100, top = 10, bottom = 94 } = {}) {
+  const ok = points.filter((p) => p[1] > 0);
+  if (ok.length < 2 || !(total > 0)) return null;
+  const sm = points.map((p, i) => {
+    if (!p[1]) return p;
+    const near = [points[i - 1], p, points[i + 1]].filter((q) => q && q[1] && Math.abs(q[0] - p[0]) <= 30);
+    return [p[0], near.reduce((a, q) => a + q[1], 0) / near.length];
+  });
+  let lo = Infinity, hi = -Infinity, mx = ok[0];
+  for (const p of ok) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); if (p[1] > mx[1]) mx = p; }
+  lo -= 6; hi += 4;
+  if (hi - lo < 30) { const c = (hi + lo) / 2; lo = c - 15; hi = c + 15; }
+  const X = (t) => clamp(t / total, 0, 1) * W;
+  const Y = (v) => bottom - (clamp(v, lo, hi) - lo) / (hi - lo) * (bottom - top);
+  const f = (v) => Math.round(v * 10) / 10;
+  const runs = []; let cur = [];
+  for (const p of sm) {
+    if (!p[1] || (cur.length && p[0] - cur[cur.length - 1][2] > 45)) { if (cur.length > 1) runs.push(cur); cur = []; if (!p[1]) continue; }
+    cur.push([X(p[0]), Y(p[1]), p[0]]);
+  }
+  if (cur.length > 1) runs.push(cur);
+  if (!runs.length) return null;
+  const line = runs.map((r) => `M${r.map((q) => `${f(q[0])} ${f(q[1])}`).join('L')}`).join('');
+  const area = runs.map((r) => `M${f(r[0][0])} ${bottom}L${r.map((q) => `${f(q[0])} ${f(q[1])}`).join('L')}L${f(r[r.length - 1][0])} ${bottom}Z`).join('');
+  return { line, area, max: { x: X(mx[0]) / W, y: Y(mx[1]) / H, v: Math.round(mx[1]) } };
 }
 
-const cell = (k, unit = '') => `<div data-k="${k}Box"><b data-k="${k}"></b><small data-k="${k}U">${unit}</small></div>`;
-const TPL = `
-  <canvas class="rs-ring" data-k="ring"></canvas>
-  <div class="rs-hr">
-    <div class="rs-hr__row"><b class="rs-hr__n" data-k="hr"></b><svg class="rs-heart" data-k="heart" viewBox="0 0 24 22"><path d="M12 21.4 2.6 12A6.2 6.2 0 0 1 11.3 3.2l.7.7.7-.7A6.2 6.2 0 0 1 21.4 12z"/></svg><div class="rs-hr__z"><b data-k="zone"></b><em data-k="pill"></em></div></div>
-    <div class="rs-bar" data-k="bar"><i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><u data-k="mark"></u></div>
-  </div>
-  <div class="rs-top">${cell('speed', 'km/h')}${cell('spm', 'pasos')}</div>
-  <div class="rs-word"><b data-k="word"></b></div>
-  <div class="rs-tot">${cell('left', 'quedan')}${cell('a')}${cell('b')}</div>
-  <canvas class="rs-graph" data-k="graph"></canvas>`;
+/**
+ * Los tres datos de debajo: [[cifra, rótulo] × 3]. En una clase normal, lo que queda del tramo, tus pasos y los km; en una
+ * AMRAP (amrap = getState().amrap), lo que queda de la parte en la que vas, la ronda y el tope; y al acabar el bloque
+ * (result = { rounds, extraM, record }), lo que has hecho.
+ */
+export function respiraCells({ left, spm, km, amrap = null, result = null }) {
+  if (amrap) {
+    const work = amrap.phase === 'work', n = amrap.rounds;
+    return [
+      amrap.phaseLeftM != null ? [`${Math.max(0, Math.ceil(amrap.phaseLeftM - 1e-6))} m`, 'quedan'] : [clock(amrap.phaseLeftSec), 'quedan'],
+      work ? [String(amrap.round), 'ronda'] : [String(n), n === 1 ? 'hecha' : 'hechas'],
+      [clock(amrap.capLeft), 'tope'],
+    ];
+  }
+  if (result) {
+    const n = Math.max(0, Math.round(Number(result.rounds) || 0)), m = Math.max(0, Math.round(Number(result.extraM) || 0));
+    return [[String(n), n === 1 ? 'ronda' : 'rondas'], result.record ? ['Récord', 'tu mejor marca'] : [String(spm), 'pasos/min'], m > 0 ? [`+${m} m`, 'de la siguiente'] : [km, 'km']];
+  }
+  return [[clock(left), 'quedan'], [String(spm), 'pasos/min'], [km, 'km']];
+}
 
-export function mountRespira(root, { before = null, visible = () => true } = {}) {
-  const doc = root.ownerDocument;
-  const win = doc.defaultView;
-  const box = doc.createElement('div');
-  box.className = 'rs';
-  box.hidden = true;
-  box.setAttribute('aria-hidden', 'true');   // lo mismo está, con sus etiquetas, en el marcador de siempre
-  box.innerHTML = TPL;
-  root.insertBefore(box, before);
-  const el = {};
+const cell = (k) => `<div class="rs-cell"><b data-k="${k}"></b><small data-k="${k}U"></small></div>`;
+const TPL = `
+  <div class="rs-top">
+    <div class="rs-big rs-spd"><b data-k="speed"></b><small>km/h</small></div>
+    <div class="rs-big rs-hr"><b data-k="hr"></b><small><svg data-k="heart" viewBox="0 0 24 22" aria-hidden="true"><path d="M12 21.4 2.6 12A6.2 6.2 0 0 1 11.3 3.2l.7.7.7-.7A6.2 6.2 0 0 1 21.4 12z"/></svg><span data-k="pill"></span></small></div>
+    <div class="rs-rail" data-k="rail"><i></i><i></i><i></i><i></i><i></i><u data-k="mark"></u></div>
+  </div>
+  <div class="rs-say"><b data-k="word"></b><span data-k="pips"></span></div>
+  <div class="rs-row">${cell('c0')}${cell('c1')}${cell('c2')}<div class="rs-next" data-k="nextBox"><i data-k="arrow"></i><b data-k="next"></b><small>km/h</small></div></div>
+  <div class="rs-prof">
+    <div class="hud-strip" data-k="strip"></div>
+    <svg class="rs-pulse" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+      <defs><linearGradient id="rs-hr-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF3B5C" stop-opacity=".34"/><stop offset="1" stop-color="#FF3B5C" stop-opacity="0"/></linearGradient></defs>
+      <path data-k="area" fill="url(#rs-hr-a)"/><path data-k="lineS" class="rs-pulse__s"/><path data-k="line" class="rs-pulse__l"/>
+    </svg>
+    <em data-k="peak" hidden></em><span class="rs-now" data-k="now" hidden></span>
+  </div>`;
+
+export function mountRespira(root, { strip = () => '', onFrame = () => {} } = {}) {
+  const doc = root.ownerDocument, win = doc.defaultView;
+  const wrap = doc.createElement('div');
+  wrap.className = 'rs';
+  wrap.setAttribute('aria-hidden', 'true');   // lo mismo está, con sus etiquetas, en el marcador de siempre
+  wrap.innerHTML = `<div class="rs-in">${TPL}</div>`;
+  root.append(wrap);
+  const box = wrap.firstElementChild, el = {};
   for (const n of box.querySelectorAll('[data-k]')) el[n.dataset.k] = n;
-  const zoneEls = [...el.bar.querySelectorAll('i')];
-  const last = {};
+  const railEls = [...el.rail.querySelectorAll('i')], last = {};
   const text = (k, v) => { v = v == null ? '' : String(v); if (last[k] !== v) { last[k] = v; el[k].textContent = v; } };
   const css = (k, v) => { if (last[k] !== v) { last[k] = v; box.style.setProperty(k, v); } };
   const cls = (n, k, name, on) => { on = !!on; if (last[k] !== on) { last[k] = on; n.classList.toggle(name, on); } };
-  const img = new win.Image();
-  img.decoding = 'async';
-  img.src = SPRITE;
+  const attr = (n, k, name, v) => { if (last[k] !== v) { last[k] = v; n.setAttribute(name, v); } };
+  const pulse = [];      // [segundo de clase, ppm | 0 sin señal], desde que empieza la clase aunque la ayuda esté cerrada
+  let m = null, raf = 0, on = false, beat = 0, lastNow = 0, size = '', bars = null, stripSeq = 0;
 
-  const steps = createSteps();
-  const pulse = [];      // [segundo de clase, ppm | 0 sin señal]: la línea de la gráfica
-  let m = null, raf = 0, t = 0, beat = 0, lastNow = 0, graphKey = '', land = false, k = 1, size = '';
-
-  /** Se diseña a 440 × 956 (956 × 440 en horizontal) y se escala entero: mismas proporciones en cualquier iPhone. */
-  function fit() {
-    const w = root.clientWidth || win.innerWidth, h = root.clientHeight || win.innerHeight;
-    const key = `${w}x${h}`;
-    if (size === key) return;
+  /** Se diseña a 440 × 956 (956 × 440 en horizontal) y se escala entero. Le dice a la escena dónde cae el anillo. */
+  function layout(force = false) {
+    const w = root.clientWidth || win.innerWidth, h = root.clientHeight || win.innerHeight, key = `${w}x${h}`;
+    if (size === key && !force) return;
     size = key;
-    land = w > h;
-    const W = land ? 956 : 440, H = land ? 440 : 956;
-    k = Math.min(w / W, h / H);
+    const land = w > h, W = land ? 956 : 440, H = land ? 440 : 956, k = Math.min(w / W, h / H), x0 = (w - W * k) / 2, y0 = (h - H * k) / 2;
     box.classList.toggle('is-land', land);
-    box.style.transform = `translate(${((w - W * k) / 2).toFixed(2)}px, ${((h - H * k) / 2).toFixed(2)}px) scale(${k.toFixed(4)})`;
-    graphKey = '';
-  }
-  /** Lienzo con la resolución justa (la del anillo se limita: se repinta a cada fotograma). */
-  function canvas(cv, max) {
-    const r = clamp((win.devicePixelRatio || 1) * k, 1, max), w = cv.clientWidth, h = cv.clientHeight;
-    const W = Math.round(w * r), H = Math.round(h * r);
-    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-    const x = cv.getContext('2d');
-    x.setTransform(r, 0, 0, r, 0, 0);
-    x.clearRect(0, 0, w, h);
-    return { x, w, h, r };
+    box.style.transform = `translate(${x0.toFixed(2)}px, ${y0.toFixed(2)}px) scale(${k.toFixed(4)})`;
+    const [cx, cy, r] = land ? [478, 214, 176] : [220, 450, 184];
+    onFrame({ cx: (x0 + cx * k) / w, cy: (y0 + cy * k) / h, r: r * k / h });
   }
 
-  function ring(c) {
-    const { x, w, h, r } = canvas(el.ring, 2.5);
-    const cx = w / 2, cy = h / 2, ez = smooth(c.lung), gr = 32, R0 = land ? 160 : 130, R = R0 + 14 * ez, Ri = R - gr / 2;
-    const hot = c.inh ? 0 : smooth(Math.min(1, c.f / 0.12));     // 0 hielo (coger) · 1 brasa (soltar)
-    // dentro: el aire llena el círculo de abajo arriba, a la misma altura que el anillo
-    x.save();
-    x.beginPath(); x.arc(cx, cy, Ri, 0, 7); x.clip();
-    if (ez > 0.01) {
-      const top = cy + Ri * Math.cos(Math.PI * ez) - 26, rgb = mix('#96D7FF', '#FF5A1F', hot);
-      const g = x.createLinearGradient(0, top, 0, cy + Ri);
-      g.addColorStop(0, `rgba(${rgb},0)`);
-      g.addColorStop(Math.min(0.9, 40 / Math.max(45, cy + Ri - top)), `rgba(${rgb},.17)`);
-      g.addColorStop(1, `rgba(${rgb},.36)`);
-      x.fillStyle = g;
-      x.fillRect(cx - Ri, top, 2 * Ri, cy + Ri - top);
+  function paintStrip() {
+    const key = m.segs.map((g) => `${g.sec}:${g.speed}:${g.zone}`).join();
+    if (last.strip !== key) {
+      last.strip = key;
+      el.strip.innerHTML = strip(m.list || m.segs, `rs-strip-${++stripSeq}`);
+      bars = { clip: el.strip.querySelector('[data-strip-clip]'), cur: el.strip.querySelector('[data-strip-cur]'), i: -1 };
+      last.stripAt = null;
     }
-    // suelo: una luz bajo sus pies que se enciende con cada pisada
-    const H = R0 * 1.9;
-    x.save();
-    x.translate(cx, cy + H * 0.452); x.scale(1, 0.17);
-    const s = x.createRadialGradient(0, 0, 0, 0, 0, 84);
-    s.addColorStop(0, `rgba(255,255,255,${(0.2 + 0.4 * Math.exp(-c.step * 3.2)).toFixed(3)})`);
-    s.addColorStop(1, 'rgba(255,255,255,0)');
-    x.fillStyle = s; x.fillRect(-84, -84, 168, 168);
-    x.restore();
-    // Lucía, a tu cadencia
-    if (img.complete && img.naturalWidth) {
-      const fw = img.naturalWidth / COLS, fh = img.naturalHeight / (FRAMES / COLS), W = fw * H / fh;
-      const i = (Math.floor(c.gait / 2 * FRAMES) + FRAME0) % FRAMES;
-      x.drawImage(img, (i % COLS) * fw, Math.floor(i / COLS) * fh, fw, fh, cx - W / 2, cy - H / 2 + H * 0.032, W, H);
+    if (bars.i !== m.index) {
+      el.strip.querySelector(`[data-strip-i="${bars.i}"]`)?.setAttribute('opacity', '0');
+      el.strip.querySelector(`[data-strip-i="${m.index}"]`)?.setAttribute('opacity', '1');
+      bars.i = m.index;
     }
-    x.restore();
-    // anillo: la pista apagada y, encima, lo lleno que estás (sube por los dos lados a la vez)
-    x.lineWidth = gr;
-    x.strokeStyle = `rgb(${mix('#1B2930', '#381407', hot)})`;
-    x.beginPath(); x.arc(cx, cy, R, 0, 2 * Math.PI); x.stroke();
-    const a = Math.PI * ez;
-    if (a > 0.004) {
-      const g = x.createLinearGradient(0, cy + R, 0, cy - R);
-      g.addColorStop(0, `rgb(${mix('#8CCBEE', '#D93A08', hot)})`);
-      g.addColorStop(1, `rgb(${mix('#F2FBFF', '#FF7A3D', hot)})`);
-      x.lineCap = ez > 0.995 ? 'round' : 'butt';
-      x.strokeStyle = g;
-      x.shadowColor = `rgb(${mix('#D9F2FF', '#FF5A1F', hot)})`;
-      x.shadowBlur = (4 + 9 * ez) * r;
-      x.beginPath(); x.arc(cx, cy, R, Math.PI / 2 - a, Math.PI / 2 + a); x.stroke();
-      x.shadowBlur = 0;
-    }
-    // una muesca por paso: de muesca a muesca, una pisada
-    x.lineCap = 'butt'; x.strokeStyle = '#000'; x.lineWidth = 6;
-    for (let q = 1; q < c.of; q++) {
-      for (const side of [-1, 1]) {
-        const b = Math.PI / 2 + side * Math.PI * smooth(q / c.of), r0 = R - gr / 2 - 1, r1 = R + gr / 2 + 1;
-        x.beginPath(); x.moveTo(cx + Math.cos(b) * r0, cy + Math.sin(b) * r0); x.lineTo(cx + Math.cos(b) * r1, cy + Math.sin(b) * r1); x.stroke();
-      }
-    }
+    const at = Math.round(clamp(m.at / Math.max(1, m.total), 0, 1) * 10000) / 10;
+    if (last.stripAt === at) return;
+    last.stripAt = at;
+    bars.clip?.setAttribute('width', String(at));
+    el.strip.style.setProperty('--at', `${(at / 10).toFixed(2)}%`);
+    if (bars.cur) bars.cur.style.left = `${(at / 10).toFixed(2)}%`;
+    const p = pulsePath(pulse, m.total);
+    el.peak.hidden = !p; el.now.hidden = !p || !m.hr;
+    for (const k of ['area', 'lineS', 'line']) el[k].setAttribute('d', p ? (k === 'area' ? p.area : p.line) : '');
+    if (!p) return;
+    text('peak', p.max.v);
+    let px = clamp(p.max.x * 100, 6, 94);      // el pico, sin montarse en la raya de «aquí vas»
+    if (Math.abs(px - at / 10) < 7) px = at / 10 > 15 ? at / 10 - 7 : at / 10 + 7;
+    el.peak.style.left = `${px.toFixed(2)}%`;
+    const q = /([\d.]+) ([\d.]+)$/.exec(p.line);
+    if (q) { el.now.style.left = `${(q[1] / 10).toFixed(2)}%`; el.now.style.top = `${q[2]}%`; }
   }
 
-  /** Tu pulso sobre la carrera: la línea, del color de la zona por la que ibas; detrás, en gris, los tramos. */
-  function graph() {
-    const { x, w, h } = canvas(el.graph, 3);
-    const total = Math.max(1, m.total), zones = m.zones, top = zones[4].max, low = zones[0].min - 12;
-    const vmax = Math.max(8, ...m.segs.map((g) => g.speed));
-    const X = (s) => 2 + (w - 4) * clamp(s / total, 0, 1);
-    const Y = (v) => h - h * 0.5 * v / vmax;
-    const YH = (b) => h - 5 - (h - 18) * clamp((b - low) / Math.max(1, top - low), 0, 1);
-    x.fillStyle = '#fff';
-    m.segs.forEach((g, i) => {
-      const x0 = X(g.t0), sw = X(g.t0 + g.sec) - x0, gap = sw > 6 ? 2 : sw > 3 ? 1 : 0, y = Y(g.speed);
-      x.globalAlpha = i === m.index ? 0.5 : i < m.index ? 0.13 : 0.24;
-      x.beginPath(); x.roundRect(x0 + gap / 2, y, Math.max(1, sw - gap), h - y, Math.min(4, sw / 3)); x.fill();
-    });
-    x.globalAlpha = 1;
-    if (!pulse.some((q) => q[1])) return;
-    const grad = x.createLinearGradient(0, h, 0, 0);
-    zones.forEach((z, i) => {
-      const y0 = i ? YH(z.min) : h, y1 = i < 4 ? YH(zones[i + 1].min) : 0;
-      for (const y of [y0, y1]) grad.addColorStop(clamp(1 - y / h, 0, 1), z.color);
-    });
-    const path = () => {
-      x.beginPath();
-      let on = false;
-      for (const [s, b] of pulse) {
-        if (!b) { on = false; continue; }
-        if (on) x.lineTo(X(s), YH(b)); else x.moveTo(X(s), YH(b));
-        on = true;
-      }
-    };
-    x.lineJoin = x.lineCap = 'round';
-    for (const [c, l] of [['#000', 12], [grad, 6.5]]) { x.strokeStyle = c; x.lineWidth = l; path(); x.stroke(); }
-    if (!m.hr) return;
-    const px = clamp(X(m.at), 13, w - 13), py = clamp(YH(m.hr), 13, h - 13);
-    x.fillStyle = '#fff'; x.strokeStyle = '#000'; x.lineWidth = 4;
-    x.beginPath(); x.arc(px, py, 11, 0, 7); x.stroke(); x.fill();
-    x.fillStyle = zones[m.zone - 1].color;
-    x.beginPath(); x.arc(px, py, 6, 0, 7); x.fill();
-  }
-
-  function paintData() {
+  function paint() {
     const mute = !m.hr, z = m.zones[Math.max(0, m.zone - 1)], pill = respiraPill(mute ? 'none' : m.st, m.race);
+    text('speed', coma(m.speed));
+    text('hr', mute ? '–' : m.hr);
+    // dentro del margen, pero ya en otra zona que la marcada: «Bien» (decir «En zona» chocaría con la raya de al lado)
+    text('pill', mute ? pill.text : `Z${m.zone} · ${pill.cls === 'in' && m.goal && m.zone !== m.goal ? 'Bien' : pill.text}`);
+    attr(box, 'st', 'data-st', pill.cls);
+    css('--z', mute ? 'rgba(255,255,255,.45)' : z.color);
     cls(box, 'mute', 'is-mute', mute);
-    text('hr', mute ? '– –' : m.hr);
-    text('zone', mute ? 'Pulso' : `Zona ${m.zone}`);
-    text('pill', pill.text);
-    if (last.pillCls !== pill.cls) { last.pillCls = pill.cls; el.pill.className = `is-${pill.cls}`; }
-    css('--z', mute ? 'rgba(255,255,255,.7)' : z.color);
-    if (!mute) css('--mark', `${clamp((m.zone - 1 + clamp((m.hr - z.min) / Math.max(1, z.max - z.min), 0, 1)) * 20, 3, 97).toFixed(1)}%`);
-    zoneEls.forEach((n, i) => {
+    if (!mute) css('--mark', `${clamp((m.zone - 1 + clamp((m.hr - z.min) / Math.max(1, z.max - z.min), 0, 1)) * 20, 1, 99).toFixed(1)}%`);
+    railEls.forEach((n, i) => {
       if (last[`zc${i}`] !== m.zones[i].color) { last[`zc${i}`] = m.zones[i].color; n.style.setProperty('--k', m.zones[i].color); }
       cls(n, `zy${i}`, 'is-you', !mute && i + 1 === m.zone);
       cls(n, `zt${i}`, 'is-goal', i + 1 === m.goal);
     });
-    text('speed', coma(m.speed));
-    text('spm', m.spm);
-    text('left', clock(m.left));
-    css('--nc', m.next?.color || '#fff');
-    const [a, b] = respiraSlots(m, t, land);
-    for (const [key, d] of [['a', a], ['b', b]]) {
-      if (last[`${key}U`] !== d.u && last[`${key}U`] != null && typeof el[`${key}Box`].animate === 'function') {
-        try { el[`${key}Box`].animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease-out' }); } catch { /* sin fundido */ }
-      }
-      text(key, d.v); text(`${key}U`, d.u);
-      cls(el[`${key}Box`], `${key}Hot`, 'is-hot', d.hot);
-    }
-    const gk = `${Math.floor(m.at / 2)}|${m.index}|${m.hr}|${m.segs.length}|${m.total}`;
-    if (graphKey !== gk) { graphKey = gk; graph(); }
+    respiraCells(m).forEach(([v, u], i) => { text(`c${i}`, v); text(`c${i}U`, u); });
+    const soon = !!m.next && m.left <= SOON_SEC && m.running && !m.result;
+    cls(box, 'soon', 'is-soon', soon);
+    if (m.next) { text('next', coma(m.next.speed)); css('--nc', m.next.color); attr(el.arrow, 'dir', 'data-up', m.next.speed >= m.speed ? '1' : '0'); }
+    paintStrip();
   }
 
   function frame(now) {
-    raf = win.requestAnimationFrame(frame);
-    const on = !!m && visible();
-    if (box.hidden === on) { box.hidden = !on; lastNow = 0; }
-    if (!on) return;
+    raf = on ? win.requestAnimationFrame(frame) : 0;
+    if (!on || !m) { lastNow = 0; return; }
     const dt = lastNow ? clamp((now - lastNow) / 1000, 0, 0.25) : 0;
     lastNow = now;
-    t += dt;
-    fit();
-    const c = steps.tick(dt, m.spm, m.pattern);
-    text('word', c.inh ? (land ? 'Coge' : 'Coge aire') : 'Suelta');
-    css('--c', c.inh ? '#D9F2FF' : '#FF5A1F');
-    if (m.hr) { beat = (beat + dt * m.hr / 60) % 1; el.heart.style.transform = `scale(${(1 + 0.16 * Math.exp(-beat * 6)).toFixed(3)})`; }
-    ring(c);
-    if (m.dirty) { m.dirty = false; paintData(); }
+    layout();
+    const b = breathBeat.live, go = m.running && b && b.w > 0.3;
+    text('word', go ? (b.inh ? 'Coge aire' : 'Suelta') : m.running ? '' : 'En pausa');
+    attr(box, 'phase', 'data-phase', go ? (b.inh ? 'in' : 'out') : 'off');
+    const pk = go ? `${b.of}:${b.step}` : '0:0';      // un punto por pisada, como los cortes del anillo
+    if (last.pips !== pk) { last.pips = pk; el.pips.innerHTML = go ? Array.from({ length: b.of }, (_, i) => `<i${i <= b.step ? ' class="on"' : ''}></i>`).join('') : ''; }
+    if (m.hr) { beat = (beat + dt * m.hr / 60) % 1; el.heart.style.transform = `scale(${(1 + 0.14 * Math.exp(-beat * 6)).toFixed(3)})`; }
+    if (m.dirty) { m.dirty = false; paint(); }
   }
 
   return {
-    el: box,
-    /** datos: { segs: [{ t0, sec, speed }], total, index, at, left, elapsed, speed, spm, pattern, hr, st, zone, goal, zones,
-     *  race, km, pace, kcal, incline, prevIncline, next: { speed, incline, color } | null } */
+    el: wrap, layout,
+    /** El pulso de antes (clase retomada): la línea no empieza de cero. list: [[segundo de clase, ppm]] */
+    seed(list) { if (Array.isArray(list) && list.length) pulse.splice(0, pulse.length, ...list.map((q) => [Number(q[0]) || 0, Number(q[1]) || 0])); },
+    /** datos: { list (tramos para la gráfica), segs: [{ sec, speed, zone }], total, index, at, left, running, speed, spm, hr, st,
+     *  zone, goal, zones, race, km, amrap (getState().amrap) | null, result ({ rounds, extraM, record }) | null,
+     *  next: { speed, color } | null }. En una AMRAP, left y next son los de la parte en curso (trabajo o recupera) */
     update(d) {
-      // si la clase vuelve atrás (⏮), la línea también; sin señal se corta, no se inventa
-      while (pulse.length && pulse[pulse.length - 1][0] > d.at) pulse.pop();
+      while (pulse.length && pulse[pulse.length - 1][0] > d.at) pulse.pop();      // si la clase vuelve atrás (⏮), la línea también
       const q = pulse[pulse.length - 1];
-      if (!q || d.at - q[0] >= 3 || !q[1] !== !d.hr) pulse.push([d.at, d.hr || 0]);
-      m = d;
-      m.dirty = true;
-      if (!raf) raf = win.requestAnimationFrame(frame);
+      if (!q || d.at - q[0] >= 5 || !q[1] !== !d.hr) pulse.push([d.at, d.hr || 0]);      // sin señal se corta, no se inventa
+      m = d; m.dirty = true;
     },
-    destroy() {
-      if (raf) win.cancelAnimationFrame(raf);
-      raf = 0; m = null;
-      box.remove();
+    show(v) {
+      on = !!v;
+      if (on) { layout(true); if (m) m.dirty = true; if (!raf) raf = win.requestAnimationFrame(frame); }
     },
+    destroy() { on = false; if (raf) win.cancelAnimationFrame(raf); raf = 0; m = null; wrap.remove(); },
   };
 }

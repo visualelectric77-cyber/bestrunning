@@ -2,8 +2,8 @@
 // VERSION, BUILD y ASSETS los reescribe tools/precache.mjs. El audio nunca va en el precache: música (br-music) y
 // packs de voz (br-audio) se guardan al usarlos o con «Descargar música para usar sin conexión», y se sirven con
 // soporte de rangos (206), que es lo que pide <audio> en Safari.
-const VERSION = '1.59.0';
-const BUILD = '1abd59f156';
+const VERSION = '1.60.0';
+const BUILD = 'f015722c84';
 const SHELL_CACHE = `br-shell-${VERSION}-${BUILD}`;
 const AUDIO_CACHE = 'br-audio';
 const MUSIC_CACHE = 'br-music';
@@ -170,6 +170,7 @@ const ASSETS = /*ASSETS:START*/[
   './js/player/scene3d/themes/plato.js',
   './js/player/scene3d/themes/plato/escena.js',
   './js/player/scene3d/themes/plato/screen.js',
+  './js/player/scene3d/themes/respira.js',
   './js/player/scene3d/themes/tunel.js',
   './js/player/scene3d/themes/vision.js',
   './js/player/scene3d/timeline.js',
@@ -265,7 +266,6 @@ const ASSETS = /*ASSETS:START*/[
   './assets/icons/icon-512-maskable.png',
   './assets/icons/icon-512.png',
   './assets/icons/icon.svg',
-  './assets/respira/lucia.webp',
   './assets/scenes/aurora-poster.jpg',
   './assets/scenes/aurora.jpg',
   './assets/scenes/blank-poster.jpg',

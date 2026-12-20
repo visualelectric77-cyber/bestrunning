@@ -27,6 +27,8 @@
 //   scene.setHudRects([{ x, y, w, h, kind }...])  // §15.3: SOLO composición (dónde no poner rótulos 3D); nunca máscara
 //   scene.setTheme(id) → Promise<bool> · scene.getTheme() → id · scene.setQuality(q) · scene.setTvMode(bool)
 //   scene.setStrideBob(bool) (alias setStride) · scene.resize() · scene.getInfo() · scene.destroy({ releaseContext })
+//   scene.prepareAside(id) · scene.setAside(id | null) → Promise<bool>   // pantalla aparte (la ayuda para respirar,
+//                                         //   'respira') sobre el mundo de la clase, que se queda aparcado y vuelve tal cual
 //   scene.setRunning(bool)                // false: creada pero sin pintar (preparación); true: vuelve a pintar
 //   scene.setHead(fn | null)              // perspectiva acoplada a la cabeza: fn(nowMs) → pose filtrada (headpose.js)
 //   scene.setHeadWindow(bool)             // ventana 3D (laboratorio): marco y proyección de cristal (scene3d/rig.js)
@@ -147,6 +149,8 @@ const ZONE_ENERGY = { walk: 0.15, warmup: 0.25, cooldown: 0.2, jog: 0.4, run: 0.
 const CLEAR = 0x050608;
 const THEME_MAX_ERRORS = 5;
 const FALLBACK_THEME = 'blank';
+/** Eventos que también recibe el escenario que no se ve mientras hay una pantalla aparte (themes/respira.js): lo que dura, no los momentos. */
+const ASIDE_EVENTS = new Set(['breath', 'hr', 'cadence', 'head', 'shots', 'lite', 'frame', 'amrap', 'amrapPhase', 'amrapEnd']);
 const BEAT_MULTS = [1, 2, 0.5]; // zancada ↔ música: 1 paso por beat, 2 por beat o 1 cada 2
 
 /** ¿Hay WebGL2 utilizable? (three.js r186 solo usa WebGL2). */
@@ -392,6 +396,7 @@ export async function createScene3D(canvas, {
   let theme = null;        // { id, inst, ctx }
   let themeErr = 0;
   let themeReq = 0;
+  let aside = null;           // pantalla aparte: { id, on, want, theme, chosen, world (el mundo aparcado), ready }
   // Luces de tu récord (scene3d/pacelights): se cargan solo si hay fantasma; sus fallos nunca tocan errCount/themeFault
   let pace = null;
   let paceOn = false;
@@ -487,11 +492,8 @@ export async function createScene3D(canvas, {
     if (pace && theme) { try { paceOn = !!pace.bind(theme); } catch { paceOn = false; } }
   }
 
-  /** Carga y activa un escenario; si falla, el de respaldo. Devuelve el id activo. */
-  async function loadTheme(id) {
-    const req = ++themeReq;
-    if (!feelForced) feel = speedFeelProfile(readSpeedFeel());
-    const entry = themeById(id) || themeById(DEFAULT_THEME) || themeById(FALLBACK_THEME);
+  /** Construye y compila un escenario SIN activarlo ni tocar el que se ve. Devuelve { theme, chosen } o null si ya no hace falta. */
+  async function buildTheme(entry, alive, capQuality = true) {
     let mod = null;
     let inst = null;
     let ctx = null;
@@ -501,18 +503,22 @@ export async function createScene3D(canvas, {
       scene.background = pre.bg; scene.fog = pre.fog; scene.environment = pre.env;
       camera.near = pre.near; camera.far = pre.far; renderer.setClearColor(pre.clear, 1);
     };
+    const drop = () => {
+      try { inst?.dispose?.(); } catch { /* sigue liberando */ }
+      try { if (ctx) { disposeTree(ctx.root, keepTex); disposeTree(ctx.cameraRoot, keepTex); } } catch { /* nada */ }
+    };
     try {
       mod = await (entry.loader || entry.load)();
       if (typeof mod?.createTheme !== 'function') throw new Error('escenario sin createTheme');
       // escenario caro en el móvil: 'auto' se queda en 'med' ANTES de construirlo (nada que recompilar luego)
-      if (qMode === 'auto' && !snap && req === themeReq && rungNow() > rungCeil(entry.id)) setRung(rungCeil(entry.id));
+      if (capQuality && qMode === 'auto' && !snap && alive() && rungNow() > rungCeil(entry.id)) setRung(rungCeil(entry.id));
       ctx = makeCtx();
       inst = await mod.createTheme(ctx);
       if (!inst || typeof inst !== 'object') throw new Error('createTheme no devolvió nada');
     } catch (err) {
       restorePre();
-      if (ctx) { try { disposeTree(ctx.root, keepTex); disposeTree(ctx.cameraRoot, keepTex); } catch { /* nada */ } }
-      if (entry.id !== FALLBACK_THEME && req === themeReq) return loadTheme(FALLBACK_THEME);
+      inst = null;
+      drop();
       throw err;
     }
     const chosen = {
@@ -524,10 +530,7 @@ export async function createScene3D(canvas, {
       clear: renderer.getClearColor(tmpColor).getHex() !== pre.clear ? renderer.getClearColor(tmpColor).getHex() : CLEAR,
     };
     restorePre(); // el escenario anterior sigue viéndose igual mientras se compila el nuevo
-    if (destroyed || req !== themeReq) {
-      try { inst.dispose?.(); disposeTree(ctx.root, keepTex); disposeTree(ctx.cameraRoot, keepTex); } catch { /* nada */ }
-      return theme?.id ?? null;
-    }
+    if (destroyed || !alive()) { drop(); return null; }
     // Compilación anticipada fuera del escenario (sin tirón al aparecer); en capturas se compila al pintar
     // (el árbol aún no está en la escena: no se pinta junto al escenario anterior). Contra el destino HDR del
     // composer: el programa de three depende del destino (tone mapping, espacio de color) y fuera del fotograma el
@@ -546,11 +549,41 @@ export async function createScene3D(canvas, {
         await compileFor(ctx.root);
         if (ctx.cameraRoot.children.length) await compileFor(ctx.cameraRoot);
       } catch { /* opcional */ }
-      if (destroyed || req !== themeReq) {
-        try { inst.dispose?.(); disposeTree(ctx.root, keepTex); disposeTree(ctx.cameraRoot, keepTex); } catch { /* nada */ }
-        return theme?.id ?? null;
-      }
+      if (destroyed || !alive()) { drop(); return null; }
     }
+    return { theme: { id: entry.id, inst, ctx, meta: mod.meta || { id: entry.id, name: entry.name, description: entry.description } }, chosen };
+  }
+
+  /** Pone en la escena un escenario ya construido (el anterior ya está retirado o aparcado). */
+  function mountTheme(t, chosen) {
+    scene.background = chosen.bg;
+    scene.fog = chosen.fog;
+    scene.environment = chosen.env;
+    camera.near = chosen.near;
+    camera.far = chosen.far;
+    renderer.setClearColor(chosen.clear, 1);
+    post.reset();
+    scene.add(t.ctx.root);
+    camera.add(t.ctx.cameraRoot);
+    theme = t;
+    themeErr = 0;
+  }
+
+  /** Carga y activa un escenario; si falla, el de respaldo. Devuelve el id activo. */
+  async function loadTheme(id) {
+    const req = ++themeReq;
+    if (!feelForced) feel = speedFeelProfile(readSpeedFeel());
+    const entry = themeById(id) || themeById(DEFAULT_THEME) || themeById(FALLBACK_THEME);
+    let built = null;
+    try {
+      built = await buildTheme(entry, () => req === themeReq);
+    } catch (err) {
+      if (entry.id !== FALLBACK_THEME && req === themeReq) return loadTheme(FALLBACK_THEME);
+      throw err;
+    }
+    if (!built) return theme?.id ?? null;
+    if (aside?.on) closeAside();
+    const { chosen } = built;
     const old = theme;
     theme = null;
     // las luces leen los uniformes del escenario saliente: se sueltan SIEMPRE antes de liberarlo
@@ -560,17 +593,7 @@ export async function createScene3D(canvas, {
     for (const v of [scene.background, scene.environment]) {
       if (v?.isTexture && v !== chosen.bg && v !== chosen.env && !keepTex.has(v)) { try { v.dispose(); } catch { /* nada */ } }
     }
-    scene.background = chosen.bg;
-    scene.fog = chosen.fog;
-    scene.environment = chosen.env;
-    camera.near = chosen.near;
-    camera.far = chosen.far;
-    renderer.setClearColor(chosen.clear, 1);
-    post.reset();
-    scene.add(ctx.root);
-    camera.add(ctx.cameraRoot);
-    theme = { id: entry.id, inst, ctx, meta: mod.meta || { id: entry.id, name: entry.name, description: entry.description } };
-    themeErr = 0;
+    mountTheme(built.theme, chosen);
     if (dprScale > 1 && !sharpOn()) dprScale = 1;
     else if (sharpOn() && qMode === 'auto' && !snap && rungNow() === 5) {
       let r = 5; try { r = clamp(Math.round(Number(localStorage.getItem(SHARP_KEY)) || 5), 5, SHARP_RUNG); } catch { r = 5; }
@@ -578,11 +601,77 @@ export async function createScene3D(canvas, {
     }
     resize();
     bindPace();
-    try { director.setTheme(entry.id, inst); } catch { /* el director es opcional */ }
+    try { director.setTheme(entry.id, theme.inst); } catch { /* el director es opcional */ }
     callTheme('resize', { width, height, aspect, dpr: dprNow });
-    ctx.rig.snap();
+    theme.ctx.rig.snap();
     warmQuality(6000); // los primeros fotogramas del escenario nuevo (geometría y texturas a la GPU) no cuentan
     return entry.id;
+  }
+
+  /* ───────────── Pantalla aparte (la ayuda para respirar, themes/respira.js) ─────────────
+     Un segundo escenario que se abre y se cierra ENCIMA del mundo de la clase sin soltarlo: el mundo se aparca (fuera de
+     la escena: no se pinta ni se actualiza) y vuelve tal cual. Nunca se pintan los dos: abierta, el móvil trabaja menos. */
+
+  function closeAside() {
+    const w = aside?.world;
+    if (!aside?.on || !w) return;
+    const t = theme;
+    aside.on = false;
+    aside.world = null;
+    theme = null;
+    scene.remove(aside.theme.ctx.root);
+    camera.remove(aside.theme.ctx.cameraRoot);
+    scene.onBeforeRender = w.obr;
+    mountTheme(w.theme, w);
+    if (t !== aside.theme) aside = null;      // (se cayó y el motor puso otro: no se reutiliza)
+    showAgain();
+  }
+
+  function showAgain() {
+    resize(true);
+    bindPace();
+    try { director.setTheme(theme.id, theme.inst); director.snap(); } catch { /* opcional */ }
+    callTheme('resize', { width, height, aspect, dpr: dprNow });
+    callTheme('event', 'seek', { from: localT, to: localT });
+    theme.ctx.rig.snap();
+    warmQuality(2500);
+  }
+
+  /** Prepara la pantalla aparte (descarga, construye y compila) sin enseñarla. Devuelve si está lista. */
+  function prepareAside(id) {
+    if (aside) return aside.ready;
+    const a = aside = { id, on: false, want: false, theme: null, chosen: null, world: null, ready: null };
+    a.ready = (async () => {
+      const entry = themeById(id);
+      if (!entry) return false;
+      const built = await buildTheme(entry, () => aside === a, false);
+      if (!built) return false;
+      a.theme = built.theme;
+      a.chosen = built.chosen;
+      return true;
+    })().catch(() => { if (aside === a) aside = null; return false; });
+    return a.ready;
+  }
+
+  async function openAside(id) {
+    const ok = await prepareAside(id);
+    const a = aside;
+    if (!ok || destroyed || !a?.theme || !a.want) return false;
+    if (a.on) return true;
+    if (!theme) return false;
+    try { pace?.unbind(); } catch { /* nada */ }
+    paceOn = false;
+    a.world = {
+      theme, bg: scene.background, fog: scene.fog, env: scene.environment, near: camera.near, far: camera.far,
+      clear: renderer.getClearColor(tmpColor).getHex(), obr: scene.onBeforeRender,
+    };
+    scene.remove(theme.ctx.root);
+    camera.remove(theme.ctx.cameraRoot);
+    scene.onBeforeRender = () => {};
+    a.on = true;
+    mountTheme(a.theme, a.chosen);
+    showAgain();
+    return true;
   }
 
   /* ───────────── Tamaño y calidad ───────────── */
@@ -903,12 +992,12 @@ export async function createScene3D(canvas, {
       try { director.apply(F, rig.target, tl, dt, now); } catch { director.snap(); }
       // sensación de velocidad: unos grados más de FOV a velocidad alta (sigue la rampa de la cinta; el muelle del rig
       // lo suaviza). El horizonte no se mueve: la cámara va nivelada y el encuadre lo fija el desplazamiento de lente
-      if (!reduced && !(F.finale > 0) && feel.fov > 0) rig.target.fov += speedFeelFov(feel, kmhOfVisual(vNow)) * F.intro;
+      if (!reduced && !theme.inst.still && !(F.finale > 0) && feel.fov > 0) rig.target.fov += speedFeelFov(feel, kmhOfVisual(vNow)) * F.intro;
     }
     // perspectiva acoplada a la cabeza: nunca con movimiento reducido (las capturas solo la ven si se pide)
     {
       let hp = HEAD_ZERO;
-      if (headFn && !reduced) { try { hp = headFn(now) || HEAD_ZERO; } catch { hp = HEAD_ZERO; } }
+      if (headFn && !reduced && !theme?.inst?.still) { try { hp = headFn(now) || HEAD_ZERO; } catch { hp = HEAD_ZERO; } }
       headCamera(hp, rig.head);
       // ventana 3D (rig.window): la cabeza en metros, ya por el peso de la cara, y el color del tramo para el canto del marco
       const wn = rig.window;
@@ -1192,6 +1281,11 @@ export async function createScene3D(canvas, {
         }
       } catch { /* idem */ }
       callTheme('event', type, d);
+      // pantalla aparte: lo que dura (pulso, cadencia, patrón de respiración…) también le llega a la que no se ve
+      if (aside?.theme && ASIDE_EVENTS.has(type)) {
+        const other = aside.on ? aside.world?.theme : aside.theme;
+        try { other?.inst?.event?.(type, d); } catch { /* la otra no puede parar la que se ve */ }
+      }
     },
 
     resize() { if (!destroyed) needsResize = true; },
@@ -1275,11 +1369,23 @@ export async function createScene3D(canvas, {
     /** Cambia de escenario en caliente (el anterior sigue hasta que el nuevo está listo). */
     async setTheme(id) {
       if (destroyed) return false;
-      if (theme?.id === id) return true;
+      if (api.getTheme() === id) return true;
       if (!themeById(id)) return false; // id desconocido: se queda el escenario actual
       try { return (await loadTheme(id)) === id; } catch { return false; }
     },
-    getTheme() { return theme?.id ?? null; },
+    getTheme() { return (aside?.on ? aside.world?.theme : theme)?.id ?? null; },
+
+    /** Deja lista la pantalla aparte (themes/respira.js) para que abrirla sea instantáneo. → Promise<bool> */
+    prepareAside(id) { return destroyed ? Promise.resolve(false) : prepareAside(id); },
+    /** Abre (id) o cierra (null) la pantalla aparte sobre el mundo de la clase, que se queda aparcado. → Promise<bool> */
+    async setAside(id) {
+      if (destroyed) return false;
+      if (!id) { if (aside) aside.want = false; closeAside(); return true; }
+      const pr = prepareAside(id);
+      if (aside) aside.want = true;
+      await pr;
+      return openAside(id);
+    },
 
     getInfo() {
       return {
@@ -1329,8 +1435,10 @@ export async function createScene3D(canvas, {
         try { pace?.dispose(); } catch { /* nada */ }
         pace = null;
         paceOn = false;
-        retireTheme(theme);
+        if (aside?.on) { const w = aside.world; aside.on = false; retireTheme(w?.theme); if (theme !== aside.theme) retireTheme(theme); } else retireTheme(theme);
         theme = null;
+        retireTheme(aside?.theme);
+        aside = null;
         post.dispose();
         try { rig.frame.geometry.dispose(); rig.frame.material.dispose(); } catch { /* nada */ }
         spectrum.dispose();
