@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // RITMUP · pruebas de la ayuda para respirar (js/player/respira.js): etiquetas del pulso y su línea sobre la clase.
 import { respiraPill, respiraCells, pulsePath, pulseRange, rangeLabels } from '../js/player/respira.js';
+import { tapeBlocks, tapeX, TAPE } from '../js/player/class-tape.js';
 import { readFileSync } from 'node:fs';
 
 let passes = 0, failures = 0;
@@ -57,6 +58,24 @@ ok(pulsePath([], 600) === null && pulsePath([[0, 120]], 600) === null && pulsePa
 { // pulso casi plano: no se exagera
   const q = pts(pulsePath([[0, 140], [5, 141], [10, 140], [15, 141]], 60).line).map((v) => v[1]);
   ok(Math.max(...q) - Math.min(...q) < 6, 'un pulso plano se ve plano');
+}
+// La cinta de la clase: bloques legibles duren lo que duren, y siempre se ve lo que viene
+{
+  const S = (sec, speed, x = {}) => ({ sec, speed, zone: 'run', ...x });
+  const L = [S(300, 8), S(20, 13), S(40, 8.5), S(2400, 10), S(540, 12.4, { amrap: { workSpeed: 12.4, restSpeed: 8.8 } }), S(120, 7, { incline: 2.5 })];
+  const B = tapeBlocks(L), end = B[B.length - 1];
+  ok(B.every((b) => b.w >= TAPE.min && b.w <= TAPE.max), 'ni un bloque tan estrecho que no quepa su velocidad, ni tan ancho que tape lo que viene');
+  ok(B.every((b, i) => !i || (b.x === B[i - 1].x + B[i - 1].w && b.t0 === B[i - 1].t1)), 'uno detrás de otro, sin huecos');
+  ok(B[1].h > B[0].h && B[3].h > B[2].h && B.every((b) => b.h >= TAPE.low && b.h <= TAPE.h), 'más rápido, más alto');
+  ok(B[0].label === '8,0' && B[0].time === '5:00' && B[3].time === '40:00', 'su velocidad y lo que dura');
+  ok(B[4].label === '12,4 / 8,8' && B[5].incline === '2,5 %', 'la AMRAP, con las dos velocidades; la cuesta, con su tanto por ciento');
+  let up = true, last = -1; for (let t = 0; t <= end.t1; t += 3) { const x = tapeX(B, t); up &&= x > last; last = x; }
+  ok(up && tapeX(B, 0) === 0 && tapeX(B, end.t1) === end.x + end.w && tapeX(B, 1e6) === end.x + end.w, 'avanza siempre, del principio al final');
+  ok(tapeX(B, 150) === B[0].w / 2, 'a mitad de un bloque, a mitad de su ancho');
+  // con la raya a 110 de 440 px, en cualquier momento se ve entera la cifra del bloque siguiente
+  let ve = true; for (let t = 0; t < B[4].t1; t += 5) { const i = B.findIndex((b) => t < b.t1), n = B[i + 1]; ve &&= 110 - tapeX(B, t) + n.x + n.w <= 440; }
+  ok(ve, 'en cualquier momento se ve entero, por lo menos, el bloque siguiente');
+  ok(tapeBlocks([]).length === 0 && tapeBlocks(null).length === 0 && tapeX([], 5) === 0, 'sin tramos no revienta');
 }
 // Nacho, 20 dic: nada de recortes (Lucía es 3D) y la clase no pierde su mundo
 const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');

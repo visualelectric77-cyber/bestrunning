@@ -566,7 +566,10 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   // Ayuda para respirar (js/player/respira.js + scene3d/themes/respira.js): una pantalla con Lucía en 3D que se abre y se
   // cierra con un toque sobre el mundo de la clase, el que sea. Necesita la escena 3D: ni con YouTube ni en «Ruta real».
-  const respiraOn = breathOn && !workout.realroute && !workout.isTest;
+  // También se elige como un mundo más (Nacho, 20 dic: «como una pantalla más, no buscarla en la ayuda»): respiraWorld.
+  const respiraFits = !workout.realroute && !workout.isTest;
+  const respiraOn = breathOn && respiraFits;
+  let respiraWorld = false;   // esta clase va entera en la pantalla de respirar (se sabe al empezar)
   let respira = null;         // { update, show, layout, destroy } de la capa de datos (guarda tu pulso aunque esté cerrada)
   let respiraOpen = false;
   let respiraBusy = false;
@@ -1403,11 +1406,14 @@ export function mount(el, { params = {}, query = {} } = {}) {
     try { respira?.destroy(); } catch { /* ya no está */ }
     respira = null;
     respiraOpen = false;
-    if (respiraOn && !ytLive && !rrMapOn() && refs.hud) {
+    respiraWorld = respiraFits && !ytLive && visuals.quality !== 'off' && themePick().id === 'respira';
+    if ((respiraOn || respiraWorld) && !ytLive && !rrMapOn() && refs.hud) {
       try {
-        respira = mountRespira(root, { strip: stripSvg, onFrame: (f) => sceneEvent('frame', f) });
+        respira = mountRespira(root, { zoneColor, onFrame: (f) => sceneEvent('frame', f) });
         root.insertAdjacentHTML('beforeend', respiraBtnHtml());
         root.classList.add('has-rs');
+        root.classList.toggle('is-rs-world', respiraWorld);
+        root.querySelectorAll('.rs-adj').forEach((b) => bindHold(b, () => doAdjust(Number(b.dataset.dir))));
       } catch (err) { respira = null; reportOnce(err); }
     }
     if (luciaHud && !boxHud && refs.hud) {
@@ -1866,7 +1872,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
           reducedMotion: reducedMotion(),
           tvMode: tvOn,
           theme: (sceneThemeId = themePick().id),
-          strideBob: visuals.strideBob !== false && sceneThemeId !== 'lucia',   // Lucía te mira de frente: cámara en trípode
+          strideBob: visuals.strideBob !== false && sceneThemeId !== 'lucia' && sceneThemeId !== 'respira',   // Lucía te mira de frente: cámara en trípode
           treadmill: getState().treadmill || null,
           onError: () => sceneFail(),
           onMoment: (type, data) => onSceneMoment(type, data),
@@ -1935,14 +1941,14 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   /** La ayuda para respirar se deja montada (Lucía y su anillo) mientras te preparas: luego se abre al instante. */
   function respiraPrepare() {
-    if (respiraOn && scene && !disposed && ytBg !== 'youtube') { try { scene.prepareAside?.('respira')?.catch?.(() => {}); } catch { /* se intentará al abrirla */ } }
+    if (respiraOn && themePick().id !== 'respira' && scene && !disposed && ytBg !== 'youtube') { try { scene.prepareAside?.('respira')?.catch?.(() => {}); } catch { /* se intentará al abrirla */ } }
   }
 
   function setupScene() {
     // (el escenario ya llega en createScene3D({ theme }); si falló y el núcleo cayó a 'blank', no se reintenta aquí)
     // §15.3: nada de máscaras que recorten el fondo — los rectángulos del HUD son solo información de composición
     scall('setLayout', { dim: 0 });
-    scall('setStrideBob', visuals.strideBob !== false && sceneThemeId !== 'lucia');
+    scall('setStrideBob', visuals.strideBob !== false && sceneThemeId !== 'lucia' && sceneThemeId !== 'respira');
     if (ghost) scall('setGhost', { trace: ghost.trace, label: ghost.label });
     if (engine) feedScene(engine.getState());
     lastAnalyser = undefined;
@@ -2068,6 +2074,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
     const r = resolveTheme(visuals.theme, workout, sessionTheme);
     // Mundo box (laboratorio): la clase con AMRAP va en el box, salvo que elijas otro mundo a mano para esta clase
     if (boxWanted() && r.id !== 'box') return { id: 'box', auto: true, reason: 'AMRAP' };
+    // La pantalla de respirar no lleva ni el test VAM (manda en subir el escalón) ni «Ruta real»: con Lucía
+    if (r.id === 'respira') return respiraFits ? r : { ...r, id: 'lucia' };
     // El Plató 360 elegido (en Perfil o en Preparación) manda sobre los interruptores del laboratorio que vienen debajo
     if (r.id === 'plato') return r;
     // Ventana 3D activada (laboratorio): la clase va en Modo visión, que es donde existe, aunque en Perfil tengas otro
@@ -2107,7 +2115,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
 
   /** ¿Lucía corre en esta escena? (su mundo, o el Estadio con Lucía): recibe la voz y su final es de cine. */
   function luciaInScene() {
-    return sceneThemeId === 'lucia' || sceneThemeId === 'estadio-lucia' || sceneThemeId === 'plato';
+    return sceneThemeId === 'lucia' || sceneThemeId === 'estadio-lucia' || sceneThemeId === 'plato' || sceneThemeId === 'respira';
   }
 
   /** Mundo box de las AMRAP (Perfil › Pantalla de entreno › Laboratorio; misma clave que ../screens/settings.js). */
@@ -2177,10 +2185,30 @@ export function mount(el, { params = {}, query = {} } = {}) {
     return `<button class="rs-btn" data-act="respira" aria-pressed="false" aria-label="Ayuda para respirar">
       <svg class="rs-btn__l" viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 4.5v10.2M17 14.7l-3.4 2.9M17 14.7l3.4 2.9"/><path d="M13.6 10.4c0-1.7-2.4-2.3-3.7-.6C6.700 14 4.500 19.500 4.500 24.600c0 3.600 2.200 4.900 5 4 3-.9 4.100-2 4.100-4.700z"/><path d="M20.400 10.400c0-1.700 2.400-2.300 3.700-.6 3.200 4.200 5.400 9.700 5.400 14.800 0 3.600-2.200 4.900-5 4-3-.9-4.100-2-4.100-4.700z"/></svg>
       <svg class="rs-btn__x" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l14 14M20 6L6 20"/></svg>
-    </button>`;
+    </button>
+    <button class="rs-adj" data-dir="-1" aria-label="Bajar 0,1 km/h">${icon('minus', 34, { stroke: 2.6 })}</button>
+    <button class="rs-adj rs-adj--plus" data-dir="1" aria-label="Subir 0,1 km/h">${icon('plus', 34, { stroke: 2.6 })}</button>`;
+  }
+  /**
+   * Elegida como mundo: se abre en cuanto la escena está y se queda toda la clase. Si el 3D se cae (el núcleo pasa a
+   * Grafito), vuelve el marcador de siempre: nunca una pantalla a medias.
+   */
+  function respiraWorldSync() {
+    if (!respiraWorld || !respira || !root || finale) return;
+    const on = !!scene && sceneAttached && scene.getTheme?.() === 'respira';
+    if (on === respiraOpen) return;
+    respiraOpen = on;
+    root.classList.toggle('is-respira', on);
+    respira.show(on);
+    cache.rsEv = '';
+    scheduleHudRects();
   }
   /** Abre o cierra la ayuda para respirar. El mundo se aparca y vuelve tal cual; la clase, la voz y la música siguen igual. */
   async function respiraSet(open, { now = false } = {}) {
+    if (respiraWorld) {      // no hay otro mundo debajo: solo se aparta lo que se lee, para el final
+      if (!open && respira && root) { respiraOpen = false; root.classList.remove('is-respira'); respira.show(false); }
+      return;
+    }
     if (!respira || !scene || !root || typeof scene.setAside !== 'function') return;
     if (open === respiraOpen || (respiraBusy && !now)) return;
     respiraBusy = true;
@@ -2208,6 +2236,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
   function respiraSync(s) {
     const seg = s.segment;
     if (!seg || !respira) return;
+    respiraWorldSync();
     const p = getState().profile || {};
     const pb = refs.pulse;
     const bpm = pb && !pb.hidden ? Number(refs.pulseNum?.textContent) || 0 : 0;
@@ -2239,7 +2268,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
       speed, spm: breathCadence(live, speed),
       hr: bpm, st, zone, target, zones, race: racing,
       km: refs.km?.textContent || fmt.km(s.distanceKm),
-      next: nx ? { speed: nx.speed, color: zoneColor(nx.zone) } : null,
+      next: nx ? { speed: nx.speed, color: zoneColor(nx.zone) } : null, incline: Number(seg.incline) || 0,
     });
     if (!respiraOpen) return;
     // a la Lucía de la ayuda: el patrón del tramo, tu pulso y tu cadencia (en los mundos sin Lucía nadie más se lo manda)
@@ -3140,7 +3169,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
       ytLive = true; ytSession = true; musicOn = false; tvOn = false; root?.classList.remove('is-bcast', 'is-box', 'is-lucia');
       if (boxHud) { try { boxHud.destroy(); } catch { /* ya no está */ } boxHud = null; }
       if (luciaMk) { try { luciaMk.destroy(); } catch { /* ya no está */ } luciaMk = null; }
-      if (respira) { try { respira.destroy(); } catch { /* ya no está */ } respira = null; root?.classList.remove('is-respira', 'has-rs'); root?.querySelector('.rs-btn')?.remove(); }
+      if (respira) { try { respira.destroy(); } catch { /* ya no está */ } respira = null; respiraOpen = respiraWorld = false; root?.classList.remove('is-respira', 'has-rs', 'is-rs-world'); root?.querySelectorAll('.rs-btn, .rs-adj').forEach((b) => b.remove()); }
     }
     else if (ytBg === 'youtube') ytBg = 'world'; // «Vídeo de YouTube» sin enlace: la clase de siempre
     unlockAudioNow();

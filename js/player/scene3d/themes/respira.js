@@ -1,4 +1,4 @@
-// RITMUP · la ayuda para respirar (id 'respira', oculto). No es un mundo: se abre y se cierra sobre CUALQUIER mundo de la
+// RITMUP · la pantalla de respirar (id 'respira'). Es la ayuda de los demás mundos y también un mundo que se elige. Como ayuda, se abre y se cierra sobre CUALQUIER mundo de la
 // clase (scene3d.js → setAside) cuando notas que no estás respirando bien. Nacho, 20 dic: «la quiero como opción en todos los
 // mundos 3D», «Lucía debe renderizarse en esa pantalla, no recortes».
 //  · Lucía, la 3D de verdad (la de lucia2.js, sin su nave), de frente como un espejo, a tu cadencia.
@@ -130,6 +130,7 @@ export async function createTheme(ctx) {
   const cIn = new THREE.Color(HIELO), cOut = new THREE.Color(BRASA), v3 = new THREE.Vector3(), m4 = new THREE.Matrix4();
   const bone = (n) => body.skeleton.bones.find((b) => b.name === n), fL = bone('foot_l'), fR = bone('foot_r');
   const fr = { cx: 0.5, cy: 0.46, r: 0.197 };
+  let told = false;      // hasta que la clase mande su ritmo (en la demo de Perfil no lo manda nadie), 3 · 3 tranquilo
   const kIn = new THREE.Color('#E8F7FF'), kOut = new THREE.Color('#FFC39A');
   let hot = 0;
   const inst = {
@@ -137,6 +138,7 @@ export async function createTheme(ctx) {
     still: true,      // ni el FOV de la velocidad ni tu cabeza mueven esta cámara: el anillo tiene que caer en su sitio
     update(f) {
       const dt = Math.max(0, Math.min(0.1, f.dt || 0));
+      if (!told) { told = true; lu.event?.('breath', { in: 3, out: 3, per: 2.2 }); }
       const kmh = f.visualSpeed > 0 ? Math.pow((f.visualSpeed * Math.pow(10, 0.85)) / 1.35, 1 / 1.85) : 0;
       con({ __LUCIA_KMH: kmh, __LUCIA_SHOTS: 0, __LUCIA_KEY: 1.25, __LUCIA_LOOK2: { rim: 0.9, fill: 0.30 } }, () => lu.update(f)); hideRest();
       if (bu.uStage) bu.uStage.value *= 0.2;
@@ -165,6 +167,7 @@ export async function createTheme(ctx) {
     },
     event(type, d) {
       if (type === 'frame') { for (const k of ['cx', 'cy', 'r']) if (Number.isFinite(d?.[k])) fr[k] = d[k]; ctx.rig.snap?.(); return; }
+      if (type === 'breath') told = true;
       if (type === 'shots' || type === 'head') return;      // aquí la cámara no se mueve
       try { lu.event?.(type, d); } catch (e) { console.warn('respira lucía', type, e); }
     },
