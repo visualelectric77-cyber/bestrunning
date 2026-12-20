@@ -9,7 +9,8 @@
 import { breathBeat } from './hud-lucia.js';
 import { mountTape } from './class-tape.js';
 
-const TIP_MS = 7000;
+// El aviso del toque: estos segundos al empezar a correr y, si no has tocado, otra vez en cada tramo nuevo
+const TIP_SEC = 30, TIP_AGAIN_SEC = 12;
 export const SOON_SEC = 12;          // desde aquí, la fila de datos enseña la velocidad que viene
 const coma = (v, d = 1) => (Number(v) || 0).toFixed(d).replace('.', ',');
 const clock = (sec) => { const s = Math.max(0, Math.ceil((Number(sec) || 0) - 1e-6)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -112,7 +113,7 @@ const TPL = `
     <div class="rs-rail" data-k="rail"><i></i><i></i><i></i><i></i><i></i><s data-k="goal"></s><s data-k="tail"></s><u data-k="mark"></u><b data-k="min"></b><b data-k="max"></b></div>
   </div>
   <div class="rs-say"><b data-k="word"></b><span data-k="pips"></span></div>
-  <div class="rs-tip">Toca el círculo al soltar</div>
+  <div class="rs-tip"><span>Toca el círculo al soltar</span></div>
   <div class="rs-row">${cell('c0')}${cell('c1')}${cell('c2')}<div class="rs-next" data-k="nextBox"><i data-k="arrow"></i><b data-k="next"></b><small>km/h</small></div></div>
   <div class="rs-tape">
     <div class="rs-track" data-k="track"></div><div class="rs-veil"></div>
@@ -139,7 +140,7 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
   const cls = (n, k, name, on) => { on = !!on; if (last[k] !== on) { last[k] = on; n.classList.toggle(name, on); } };
   const attr = (n, k, name, v) => { if (last[k] !== v) { last[k] = v; n.setAttribute(name, v); } };
   const pulse = [];      // [segundo de clase, ppm | 0 sin señal], desde que empieza la clase aunque la ayuda esté cerrada
-  let m = null, raf = 0, on = false, beat = 0, lastNow = 0, size = '', ring = null, tipT = 0, disp = null, nowX = 110, W0 = 440, tapeH = 118;
+  let m = null, raf = 0, on = false, beat = 0, lastNow = 0, size = '', ring = null, tipLeft = 0, tipSeg = -1, disp = null, nowX = 110, W0 = 440, tapeH = 118;
 
   /** Se diseña a 440 × 956 (956 × 440 en horizontal) y se escala entero. Le dice a la escena dónde cae el anillo. */
   function layout(force = false) {
@@ -222,18 +223,25 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     if (last.pips !== pk) { last.pips = pk; el.pips.innerHTML = go ? Array.from({ length: b.of }, (_, i) => `<i${i <= b.step ? ' class="on"' : ''}></i>`).join('') : ''; }
     if (m.hr) { beat = (beat + dt * m.hr / 60) % 1; el.heart.style.transform = `scale(${(1 + 0.14 * Math.exp(-beat * 6)).toFixed(3)})`; }
     if (m.dirty) { m.dirty = false; paint(); }
+    tip(dt);
     paintTape(dt);
   }
 
-  /** El recordatorio del toque: unos segundos al abrir, en el sitio de los datos; se va al tocar. */
-  const tip = (v) => { win.clearTimeout(tipT); box.classList.toggle('is-tip', v); if (v) tipT = win.setTimeout(() => box.classList.remove('is-tip'), TIP_MS); };
+  /** «Toca el círculo al soltar», en el sitio de los datos. Solo cuenta corriendo (ni en la cuenta atrás ni en pausa), y cede
+   *  ante lo urgente: la velocidad que viene y lo de una AMRAP. Se va al tocar y ya no vuelve. */
+  function tip(dt) {
+    if (tipLeft >= 0 && m.index !== tipSeg) { if (tipSeg >= 0) tipLeft = Math.max(tipLeft, TIP_AGAIN_SEC); tipSeg = m.index; }
+    const v = tipLeft > 0 && m.running && !m.amrap && !m.result && !last.soon && last.phase !== 'off' && !root.classList.contains('is-cd');
+    if (v) tipLeft = Math.max(0, tipLeft - dt);
+    cls(box, 'tip', 'is-tip', v);
+  }
 
   return {
     el: wrap, layout,
     /** ¿El toque (px de la ventana) cae dentro del círculo? */
     hit(x, y) { const b = root.getBoundingClientRect(); return on && !!ring && Math.hypot(x - b.left - ring.x, y - b.top - ring.y) <= ring.r * 1.06; },
     /** Has tocado: fuera el recordatorio y un pulso del nombre, para que se note que te ha hecho caso. */
-    synced() { tip(false); try { el.word.animate([{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'cubic-bezier(.2, .8, .2, 1)' }); } catch { /* sin animación */ } },
+    synced() { tipLeft = -1; cls(box, 'tip', 'is-tip', false); try { el.word.animate([{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'cubic-bezier(.2, .8, .2, 1)' }); } catch { /* sin animación */ } },
     /** El pulso de antes (clase retomada): la línea no empieza de cero. list: [[segundo de clase, ppm]] */
     seed(list) { if (Array.isArray(list) && list.length) pulse.splice(0, pulse.length, ...list.map((q) => [Number(q[0]) || 0, Number(q[1]) || 0])); },
     /** datos: { list (tramos para la gráfica), segs: [{ sec, speed, zone }], total, index, at, left, running, speed, spm, hr, st,
@@ -247,9 +255,9 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     },
     show(v) {
       on = !!v; disp = null;
-      tip(on);
+      tipLeft = TIP_SEC; tipSeg = -1; cls(box, 'tip', 'is-tip', false);
       if (on) { layout(true); if (m) m.dirty = true; if (!raf) raf = win.requestAnimationFrame(frame); }
     },
-    destroy() { on = false; win.clearTimeout(tipT); if (raf) win.cancelAnimationFrame(raf); raf = 0; m = null; wrap.remove(); },
+    destroy() { on = false; if (raf) win.cancelAnimationFrame(raf); raf = 0; m = null; wrap.remove(); },
   };
 }

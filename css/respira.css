@@ -45,10 +45,11 @@
 .rs-say i { width: 26px; height: 6px; border-radius: 3px; background: currentColor; opacity: .24; }
 .rs-say i.on { opacity: 1; }
 
-/* Al abrir, unos segundos, en el sitio de los datos: cómo poner el círculo a tu ritmo */
-.rs-tip { position: absolute; left: 0; right: 0; top: 702px; text-align: center; font-size: 32px; line-height: 44px; font-weight: 700; letter-spacing: -.8px; opacity: 0; transition: opacity 260ms ease; }
+/* Al empezar, y en cada tramo hasta que tocas, en el sitio de los datos: cómo poner el círculo a tu ritmo */
+.rs-tip { position: absolute; left: 0; right: 0; top: 692px; height: 68px; opacity: 0; transform: translateY(8px); transition: opacity 260ms ease, transform 320ms cubic-bezier(.2, .8, .2, 1); }
+.rs-tip span { position: absolute; left: var(--m); right: var(--m); top: 0; bottom: 0; display: grid; place-items: center; border-radius: 34px; background: #fff; color: #08080a; font-size: 32px; line-height: 34px; font-weight: 700; letter-spacing: -1px; text-align: center; white-space: nowrap; }
 .rs-row { transition: opacity 260ms ease; }
-.is-tip .rs-tip { opacity: 1; } .is-tip .rs-row { opacity: 0; }
+.is-tip .rs-tip { opacity: 1; transform: none; } .is-tip .rs-row { opacity: 0; }
 
 /* La clase: lo que queda, tu paso y lo que llevas; antes de cambiar, la velocidad que viene */
 .rs-row { position: absolute; left: var(--m); right: var(--m); top: 692px; height: 70px; }
@@ -109,7 +110,8 @@
 .is-land .rs-map { top: 408px; }
 
 /* (horizontal: el aviso, en dos líneas, en la columna de la izquierda) */
-.is-land .rs-tip { left: var(--m); right: auto; width: 256px; top: 160px; text-align: left; font-size: 28px; line-height: 34px; }
+.is-land .rs-tip { left: var(--m); right: auto; width: 256px; top: 152px; height: 78px; }
+.is-land .rs-tip span { left: 0; right: 0; border-radius: 24px; padding: 0 16px; font-size: 30px; line-height: 32px; white-space: normal; text-wrap: balance; }
 
 /* Con la ayuda abierta, el marcador del mundo se aparta entero; quedan los mandos (al tocar), lo que hay que contestar y el candado */
 .pl.is-respira .hud > :not(.hud-check):not(.hud-lockbar):not(.hud-ctl):not(.hud-tools):not(.hud-test) { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
