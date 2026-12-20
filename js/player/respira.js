@@ -4,9 +4,11 @@
 // hacer, y abajo la clase, con LA MISMA gráfica de bloques de los mundos y tu pulso encima de lo corrido, como en el
 // Resumen. Se mira a más de medio metro: letra de 24 px o más y cifras grandes. Muda: la música manda.
 //   respiraPill(estado) · pulsePath(puntos, …) → puro (tools/test-respira.mjs)
-//   mountRespira(raíz, { strip, onFrame }) → { el, update(datos), show(on), layout(), reset(), destroy() }
+// El círculo no puede saber cuándo respiras: un toque dentro, al soltar el aire, y sigue contigo (hit + synced).
+//   mountRespira(raíz, { strip, onFrame }) → { el, update(datos), show(on), layout(), hit(x, y), synced(), destroy() }
 import { breathBeat } from './hud-lucia.js';
 
+const TIP_MS = 7000;
 export const SOON_SEC = 12;          // desde aquí, la fila de datos enseña la velocidad que viene
 const coma = (v, d = 1) => (Number(v) || 0).toFixed(d).replace('.', ',');
 const clock = (sec) => { const s = Math.max(0, Math.ceil((Number(sec) || 0) - 1e-6)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -109,6 +111,7 @@ const TPL = `
     <div class="rs-rail" data-k="rail"><i></i><i></i><i></i><i></i><i></i><s data-k="goal"></s><s data-k="tail"></s><u data-k="mark"></u><b data-k="min"></b><b data-k="max"></b></div>
   </div>
   <div class="rs-say"><b data-k="word"></b><span data-k="pips"></span></div>
+  <div class="rs-tip">Toca el círculo al soltar</div>
   <div class="rs-row">${cell('c0')}${cell('c1')}${cell('c2')}<div class="rs-next" data-k="nextBox"><i data-k="arrow"></i><b data-k="next"></b><small>km/h</small></div></div>
   <div class="rs-prof">
     <div class="hud-strip" data-k="strip"></div>
@@ -134,7 +137,7 @@ export function mountRespira(root, { strip = () => '', onFrame = () => {} } = {}
   const cls = (n, k, name, on) => { on = !!on; if (last[k] !== on) { last[k] = on; n.classList.toggle(name, on); } };
   const attr = (n, k, name, v) => { if (last[k] !== v) { last[k] = v; n.setAttribute(name, v); } };
   const pulse = [];      // [segundo de clase, ppm | 0 sin señal], desde que empieza la clase aunque la ayuda esté cerrada
-  let m = null, raf = 0, on = false, beat = 0, lastNow = 0, size = '', bars = null, stripSeq = 0;
+  let m = null, raf = 0, on = false, beat = 0, lastNow = 0, size = '', bars = null, stripSeq = 0, ring = null, tipT = 0;
 
   /** Se diseña a 440 × 956 (956 × 440 en horizontal) y se escala entero. Le dice a la escena dónde cae el anillo. */
   function layout(force = false) {
@@ -145,6 +148,7 @@ export function mountRespira(root, { strip = () => '', onFrame = () => {} } = {}
     box.classList.toggle('is-land', land);
     box.style.transform = `translate(${x0.toFixed(2)}px, ${y0.toFixed(2)}px) scale(${k.toFixed(4)})`;
     const [cx, cy, r] = land ? [478, 214, 176] : [220, 450, 184];
+    ring = { x: x0 + cx * k, y: y0 + cy * k, r: r * k };
     if (m) m.dirty = true;      // las cifras del rango se colocan según el ancho
     onFrame({ cx: (x0 + cx * k) / w, cy: (y0 + cy * k) / h, r: r * k / h });
   }
@@ -225,8 +229,15 @@ export function mountRespira(root, { strip = () => '', onFrame = () => {} } = {}
     if (m.dirty) { m.dirty = false; paint(); }
   }
 
+  /** El recordatorio del toque: unos segundos al abrir, en el sitio de los datos; se va al tocar. */
+  const tip = (v) => { win.clearTimeout(tipT); box.classList.toggle('is-tip', v); if (v) tipT = win.setTimeout(() => box.classList.remove('is-tip'), TIP_MS); };
+
   return {
     el: wrap, layout,
+    /** ¿El toque (px de la ventana) cae dentro del círculo? */
+    hit(x, y) { const b = root.getBoundingClientRect(); return on && !!ring && Math.hypot(x - b.left - ring.x, y - b.top - ring.y) <= ring.r * 1.06; },
+    /** Has tocado: fuera el recordatorio y un pulso del nombre, para que se note que te ha hecho caso. */
+    synced() { tip(false); try { el.word.animate([{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'cubic-bezier(.2, .8, .2, 1)' }); } catch { /* sin animación */ } },
     /** El pulso de antes (clase retomada): la línea no empieza de cero. list: [[segundo de clase, ppm]] */
     seed(list) { if (Array.isArray(list) && list.length) pulse.splice(0, pulse.length, ...list.map((q) => [Number(q[0]) || 0, Number(q[1]) || 0])); },
     /** datos: { list (tramos para la gráfica), segs: [{ sec, speed, zone }], total, index, at, left, running, speed, spm, hr, st,
@@ -240,8 +251,9 @@ export function mountRespira(root, { strip = () => '', onFrame = () => {} } = {}
     },
     show(v) {
       on = !!v;
+      tip(on);
       if (on) { layout(true); if (m) m.dirty = true; if (!raf) raf = win.requestAnimationFrame(frame); }
     },
-    destroy() { on = false; if (raf) win.cancelAnimationFrame(raf); raf = 0; m = null; wrap.remove(); },
+    destroy() { on = false; win.clearTimeout(tipT); if (raf) win.cancelAnimationFrame(raf); raf = 0; m = null; wrap.remove(); },
   };
 }

@@ -2,7 +2,7 @@
 // Uso: node tools/test-breath.mjs   (sale con código ≠ 0 si algo falla)
 import {
   BREATH_PATTERNS, breathPattern, breathCadence, breathPeriodSec, breathRate, breathSplit, breathPhase, breathText,
-  breathShouldSpeak, breathSpoken,
+  breathShouldSpeak, breathSpoken, breathSync, breathCarry,
 } from '../js/training/breath.js';
 
 let failures = 0;
@@ -14,14 +14,14 @@ const near = (a, b, e = 1e-9) => Math.abs(a - b) <= e;
 section('Patrón por zona');
 {
   ok(breathPattern('jog').id === 'b33' && breathPattern('warmup').id === 'b33' && breathPattern('cooldown').id === 'b33' && breathPattern('walk').id === 'b33', 'suave: 3 · 3');
-  ok(breathPattern('run').id === 'b32', 'correr: 3 · 2');
+  ok(breathPattern('run').id === 'b23', 'correr: 2 · 3');
   ok(breathPattern('fast').id === 'b22', 'rápido: 2 · 2');
-  ok(breathPattern('sprint').id === 'b21', 'sprint: 2 · 1');
+  ok(breathPattern('sprint').id === 'b22', 'sprint: 2 · 2, nunca más deprisa');
   ok(breathPattern('lo-que-sea').id === 'b33' && breathPattern(null).id === 'b33' && breathPattern().id === 'b33', 'zona desconocida: el suave, sin reventar');
   // cuanto más fuerte la zona, menos pasos por respiración
   const steps = ['jog', 'run', 'fast', 'sprint'].map((z) => { const p = breathPattern(z); return p.in + p.out; });
-  ok(steps.every((s, i) => i === 0 || s < steps[i - 1]), `cada zona respira más deprisa que la anterior (${steps.join(' ')})`);
-  ok(Object.values(BREATH_PATTERNS).every((p) => p.in >= p.out && p.out >= 1 && /^\d · \d$/.test(p.label)), 'nunca se suelta en más pasos de los que se coge, y la etiqueta es «n · m»');
+  ok(steps.every((s, i) => i === 0 || s <= steps[i - 1]), `ninguna zona respira más despacio que la anterior (${steps.join(' ')})`);
+  ok(Object.values(BREATH_PATTERNS).every((p) => p.out >= p.in && p.in >= 1 && /^\d · \d$/.test(p.label)), 'nunca se suelta en menos pasos de los que se coge, y la etiqueta es «n · m»');
 }
 
 section('Cadencia');
@@ -37,17 +37,17 @@ section('Cadencia');
 
 section('Ritmo');
 {
-  const p33 = BREATH_PATTERNS.b33, p21 = BREATH_PATTERNS.b21;
+  const p33 = BREATH_PATTERNS.b33, p22 = BREATH_PATTERNS.b22;
   ok(near(breathPeriodSec(p33, 180), 2), '3 · 3 a 180 pasos/min: un ciclo cada 2 s');
-  ok(near(breathPeriodSec(p21, 180), 1), '2 · 1 a 180: un ciclo por segundo');
-  ok(breathRate(p33, 168) === 28 && breathRate(BREATH_PATTERNS.b32, 168) === 34 && breathRate(BREATH_PATTERNS.b22, 168) === 42 && breathRate(p21, 168) === 56, 'respiraciones por minuto a 168 pasos/min: 28, 34, 42 y 56');
+  ok(near(breathPeriodSec(p22, 180), 4 / 3), '2 · 2 a 180: un ciclo cada 1,33 s');
+  ok(breathRate(p33, 168) === 28 && breathRate(BREATH_PATTERNS.b23, 168) === 34 && breathRate(p22, 168) === 42, 'respiraciones por minuto a 168 pasos/min: 28, 34 y 42');
   ok(breathPeriodSec(p33, 0) > 0 && breathPeriodSec(null, 170) > 0, 'sin cadencia o sin patrón no revienta');
-  ok(near(breathSplit(p33), 0.5) && near(breathSplit(BREATH_PATTERNS.b32), 0.6) && near(breathSplit(p21), 2 / 3), 'parte del ciclo cogiendo aire');
+  ok(near(breathSplit(p33), 0.5) && near(breathSplit(BREATH_PATTERNS.b23), 0.4) && near(breathSplit(p22), 0.5), 'parte del ciclo cogiendo aire');
 }
 
 section('Fase del ciclo');
 {
-  const p = BREATH_PATTERNS.b32; // 5 pasos; a 150 → 2 s por ciclo: 1,2 s cogiendo, 0,8 s soltando
+  const p = { id: 'x', in: 3, out: 2, label: '3 · 2' }; // 5 pasos; a 150 → 2 s por ciclo: 1,2 s cogiendo, 0,8 s soltando
   let x = breathPhase(0, p, 150);
   ok(x.phase === 'in' && near(x.f, 0) && near(x.lung, 0), 'empieza cogiendo aire, pulmón vacío');
   x = breathPhase(0.6, p, 150);
@@ -63,9 +63,29 @@ section('Fase del ciclo');
   ok(mono, 'cogiendo aire, el pulmón solo se llena');
 }
 
+section('A tu ritmo (el toque y los cambios de patrón)');
+{
+  const L = Object.values(BREATH_PATTERNS), frac = (x) => x - Math.floor(x);
+  let a = true, b = true, c = true, d = true;
+  for (const p of L) for (let s = 0.05; s < p.in + p.out; s += 0.1) {
+    const y = breathSync(s, p);
+    a &&= y >= p.in && y < p.in + 1 && near(frac(y), frac(s), 1e-6);
+    for (const q of L) {
+      const z = breathCarry(s, p, q);
+      b &&= (z < q.in) === (s < p.in);
+      c &&= z >= 0 && z < q.in + q.out && near(frac(z), frac(s), 1e-6);
+      if (p === q) d &&= near(z, s, 1e-6);
+    }
+  }
+  ok(a, 'al tocar, empieza a soltar en el acto y sin descuadrar la pisada');
+  ok(b, 'al cambiar de patrón, quien cogía aire sigue cogiendo y quien soltaba sigue soltando');
+  ok(c, 'siempre dentro del ciclo nuevo y con la misma fracción de paso');
+  ok(d, 'mismo patrón: no se mueve');
+}
+
 section('Texto');
 {
-  ok(breathText(BREATH_PATTERNS.b32) === 'Coge aire 3 · suelta 2', 'texto corto para la pantalla');
+  ok(breathText(BREATH_PATTERNS.b23) === 'Coge aire 2 · suelta 3', 'texto corto para la pantalla');
   ok(breathText(null) === 'Coge aire 3 · suelta 3', 'sin patrón: el suave');
 }
 

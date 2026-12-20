@@ -10,6 +10,7 @@ import { createRoom } from './lucia2/room.js';
 import { worldUrl } from './kit/world.js';
 import { LOGO } from '../../../ui/intro-logo.js';
 import { breathBeat } from '../../hud-lucia.js';
+import { breathSync, breathCarry } from '../../../training/breath.js';
 
 export const meta = {
   id: 'lucia',
@@ -786,8 +787,12 @@ export async function createTheme(ctx) {
         // no va por reloj sino con las pisadas de Lucía (que lleva tu cadencia): `in` pasos cogiendo aire y `out` soltándolo, una
         // marca por pisada. __LUCIA_BRSTEPS = 0 vuelve a la barra continua de antes.
         const n = brg.in + brg.out, byStep = (globalThis.__LUCIA_BRSTEPS ?? 1) && !f.reducedMotion, k = brg.in + ':' + brg.out;
-        if (k !== brg.key) { brg.key = k; brg.s0 = Math.ceil(brg.steps); }      // patrón nuevo: empieza a contar en la pisada siguiente
-        const sc = (((brg.steps - brg.s0) % n) + n) % n;
+        const mod = (m) => (((brg.steps - brg.s0) % m) + m) % m;
+        if (k !== brg.key) {      // patrón nuevo: sigue por donde ibas (cogiendo o soltando); el primero, en la pisada siguiente
+          const [a, b] = brg.key.split(':').map(Number);
+          brg.s0 = b ? brg.steps - breathCarry(mod(a + b), { in: a, out: b }, brg) : Math.ceil(brg.steps); brg.key = k;
+        }
+        const sc = mod(n);
         if (byStep) brg.u = sc / n; else brg.u = (brg.u + dt / Math.max(0.6, brg.per)) % 1;
         charU.uBrN.value.set(byStep ? brg.in : 0, brg.out, sc);
         { const si = Math.floor(sc), bk = k + ':' + si; if (go && byStep && bk !== brg.beat) { brg.beat = bk; try { breathBeat.step?.(si, brg.in, brg.out); } catch { /* el marcador no puede parar la escena */ } } }      // la misma marca, en el marcador (hud-lucia.js)
@@ -949,6 +954,7 @@ export async function createTheme(ctx) {
         if (per > 0) { brg.on = true; brg.in = clamp(Math.round(Number(data.in) || 3), 1, 6); brg.out = clamp(Math.round(Number(data.out) || 3), 1, 6); brg.per = clamp(per, 0.6, 8); }
         else brg.on = false;
       }
+      else if (type === 'breathsync') { if (brg.key) { const [a, b] = brg.key.split(':').map(Number), n = a + b; brg.s0 = brg.steps - breathSync((((brg.steps - brg.s0) % n) + n) % n, { in: a }); brg.u = a / n; } }      // el corredor suelta el aire AHORA
       else if (type === 'head') { headFn = typeof data?.pose === 'function' ? data.pose : null; }
       else if (type === 'shots') { shot.on = !!data?.on; }
       else if (type === 'lite') { lite = clamp(Math.round(Number(data?.level) || 0), 0, 2); }      // modo ligero (lo pide el motor si el móvil no llega): menos niebla y sin reflejo, antes que menos resolución

@@ -4,15 +4,17 @@
 // Es técnica de carrera, no una pauta médica; el reloj no mide la respiración (solo la cadencia), así que la app guía
 // pero no comprueba. Sin dependencias del navegador: se prueba con node tools/test-breath.mjs.
 
-/** Patrones: pasos cogiendo aire · pasos soltándolo. De más suave a más fuerte. */
+/**
+ * Patrones: pasos cogiendo aire · pasos soltándolo. De más suave a más fuerte. Nunca se suelta en menos pasos de los que
+ * se coge (Nacho, 20 dic: «iba más cómodo al revés»): con pasos impares, el de más va en la salida.
+ */
 export const BREATH_PATTERNS = {
   b33: { id: 'b33', in: 3, out: 3, label: '3 · 3' },
-  b32: { id: 'b32', in: 3, out: 2, label: '3 · 2' },
+  b23: { id: 'b23', in: 2, out: 3, label: '2 · 3' },
   b22: { id: 'b22', in: 2, out: 2, label: '2 · 2' },
-  b21: { id: 'b21', in: 2, out: 1, label: '2 · 1' },
 };
 
-const BY_ZONE = { warmup: 'b33', walk: 'b33', cooldown: 'b33', jog: 'b33', run: 'b32', fast: 'b22', sprint: 'b21' };
+const BY_ZONE = { warmup: 'b33', walk: 'b33', cooldown: 'b33', jog: 'b33', run: 'b23', fast: 'b22', sprint: 'b22' };
 
 /** Patrón del tramo según su zona (una zona desconocida va con el suave). Nunca lanza. */
 export function breathPattern(zone) {
@@ -59,7 +61,21 @@ export function breathPhase(tSec, pattern, spm) {
   return { phase: 'out', f, lung: 1 - f };
 }
 
-/** Texto corto para la pantalla: «Coge aire 3 · suelta 2». */
+/**
+ * El círculo va con los pasos, pero no puede saber cuándo respiras: empieza en un punto cualquiera. Dos cuentas para que
+ * vaya contigo. `sc` = por dónde va el ciclo, en pasos (0 … in+out); devuelven el nuevo, sin perder la fracción de paso
+ * (las marcas siguen cayendo con las pisadas).
+ *   breathSync(sc, p)        → has tocado al soltar el aire: empieza a soltar ya.
+ *   breathCarry(sc, de, a)   → cambia el ritmo del tramo: sigues cogiendo o soltando, a la misma altura, sin volver a empezar.
+ */
+export function breathSync(sc, p) { return p.in + frac(sc); }
+export function breathCarry(sc, from, to) {
+  const i = Math.floor(sc), inh = i < from.in, n0 = inh ? from.in : from.out, n1 = inh ? to.in : to.out;
+  return (inh ? 0 : to.in) + Math.min(n1 - 1, Math.floor((inh ? i : i - from.in) * n1 / n0)) + frac(sc);
+}
+const frac = (x) => x - Math.floor(x);
+
+/** Texto corto para la pantalla: «Coge aire 2 · suelta 3». */
 export function breathText(pattern) {
   const p = pattern || BREATH_PATTERNS.b33;
   return `Coge aire ${p.in} · suelta ${p.out}`;

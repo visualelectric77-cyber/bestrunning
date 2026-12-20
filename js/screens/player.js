@@ -2128,7 +2128,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     breathAnims = [];
   }
   /**
-   * Guía de respiración, en cada tic: el patrón del tramo («3 · 2» = coge aire en tres pasos, suéltalo en dos), un punto
+   * Guía de respiración, en cada tic: el patrón del tramo («2 · 3» = coge aire en dos pasos, suéltalo en tres), un punto
    * que se hincha al coger aire y se encoge al soltarlo al ritmo de tu cadencia (la del reloj; si no llega, estimada por
    * la velocidad), y la voz de la coach cuando el patrón cambia. El reloj no mide la respiración: esto guía, no comprueba.
    */
@@ -3988,6 +3988,11 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (locked || countingDown || finale) return;
     const b = e.target.closest('[data-act]');
     if (!b) {
+      // Ayuda para respirar: un toque en el círculo al soltar el aire y el círculo sigue contigo (los controles, fuera de él)
+      if (respiraOpen && cache.status === 'running' && !e.target.closest('input, .hud-check') && respira?.hit(e.clientX, e.clientY)) {
+        haptic('light'); sceneEvent('breathsync'); respira.synced(); if (cache.ctl) hideCtl();
+        return;
+      }
       // Toque en cualquier hueco: muestra/oculta los controles mientras corres
       if (cache.status === 'running' && !e.target.closest('button, a, input, .pl-lock, .hud-done')) {
         if (cache.ctl) hideCtl();

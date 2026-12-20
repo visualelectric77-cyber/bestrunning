@@ -1107,12 +1107,11 @@ const AMRAP_TTS = {
 
 /* Guía de respiración (js/training/breath.js): el patrón del tramo, en pasos. Frases fijas grabadas (sin la grabación,
    la voz calla; en pantalla sale igual) y su texto para la voz del sistema. `say('breath', { id })`. */
-const BREATH_CLIPS = { b33: 'breath33_1', b32: 'breath32_1', b22: 'breath22_1', b21: 'breath21_1' };
+const BREATH_CLIPS = { b33: 'breath33_1', b22: 'breath22_1' }   // (b23, sin grabar: calla);
 const BREATH_TTS = {
   b33: 'Respira suave: tres pasos cogiendo aire, tres soltando.',
-  b32: 'Respira al ritmo: coge aire en tres pasos y suéltalo en dos.',
+  b23: 'Respira al ritmo: coge aire en dos pasos y suéltalo en tres.',
   b22: 'Ritmo fuerte: dos pasos cogiendo aire, dos soltando.',
-  b21: 'A tope: coge aire en dos pasos y suéltalo en uno.',
 };
 
 /** Consejos con cifra de `say('advise', { cue, speed })`: grupo de la portadora, seguido de la velocidad. */

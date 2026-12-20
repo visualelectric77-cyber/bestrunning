@@ -17,7 +17,7 @@ const HR_COLORS = ['#64D2FF', '#30D158', '#FFD60A', '#FF9F0A', '#FF375F'];
  * Modelo del marcador a partir de engine.getState().
  * x: { title, n (tramos), elapsed, remaining (textos ya formateados), total (s), zoneName, pace, incl, next ({ zone, speed,
  *      sec } | null), km, kcal, hr (ppm o 0), hrZone (1…5 o 0), hrObj («obj. 106–123» o ''), np (música que suena o ''),
- *      breath: null | { label: «3 · 2» } (guía de respiración encendida: Lucía respira a ese ritmo y aquí va el patrón),
+ *      breath: null | { label: «2 · 3» } (guía de respiración encendida: Lucía respira a ese ritmo y aquí va el patrón),
  *      pulse: null | { st ('wait' | 'in' | 'high' | 'low' | 'rising' | 'falling'), text («En zona», «Alto · +5»…),
  *      obj («Z3 · 138–152»), b0, bw, m (posiciones CSS de la franja objetivo y de la marca), tz (color de la franja) } }
  *   (x.pulse es lo que pinta el pulso grande del HUD de siempre: mismo criterio, también en test VAM y en carrera)
@@ -44,7 +44,7 @@ export function luciaHudModel(s, x = {}) {
     km: x.km || '0,00', kcal: x.kcal || '0',
     pulse: hr > 0 ? String(hr) : '—', pulseColor: hz ? HR_COLORS[hz - 1] : '', pulseZone: hz ? `Z${hz}` : '', hrObj: x.hrObj || '',
     np: x.np || '',
-    breath: x.breath && x.breath.label ? String(x.breath.label) : '',       // guía de respiración: «3 · 2» (pasos cogiendo aire · soltándolo)
+    breath: x.breath && x.breath.label ? String(x.breath.label) : '',       // guía de respiración: «2 · 3» (pasos cogiendo aire · soltándolo)
     hrOn: !!x.pulse, hrSt: x.pulse?.st || 'wait', hrText: String(x.pulse?.text || '').toUpperCase(), hrGoal: x.pulse?.obj || '',
     b0: x.pulse?.b0 || '0%', bw: x.pulse?.bw || '0%', hm: x.pulse?.m || '0%', tz: x.pulse?.tz || '#fff',
   };
@@ -76,7 +76,7 @@ const DATA = `
 
 /** Respiración POR PASOS: el escenario de Lucía (scene3d/themes/lucia.js) llama a `breathBeat.step(i, cogiendo, soltando)` en
  *  cada pisada (i = paso del ciclo, 0…cogiendo+soltando−1) y el marcador enciende una marca por paso: altas al coger aire,
- *  bajas al soltarlo. Mientras nadie llama (otro escenario, «reducir movimiento»), se queda la cifra «3 · 2». */
+ *  bajas al soltarlo. Mientras nadie llama (otro escenario, «reducir movimiento»), se queda la cifra «2 · 3». */
 export const breathBeat = {
   step: null,
   /** Por dónde va la respiración que se ve en la ayuda (themes/respira.js): { inh, f, lung, step, of, w }. La lee js/player/respira.js. */
