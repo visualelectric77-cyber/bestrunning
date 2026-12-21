@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // RITMUP · pruebas de la ayuda para respirar (js/player/respira.js): etiquetas del pulso y su línea sobre la clase.
-import { respiraPill, respiraCells, pulsePath, pulseRange, rangeLabels } from '../js/player/respira.js';
+import { respiraPill, respiraCells, pulsePath, pulseRange, rangeLabels, learnText } from '../js/player/respira.js';
 import { tapeBlocks, tapeX, TAPE } from '../js/player/class-tape.js';
 import { readFileSync } from 'node:fs';
 
@@ -11,6 +11,8 @@ const pts = (d) => [...d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(
 ok(['in', 'high', 'low', 'rising', 'falling', 'wait', undefined].map((s) => respiraPill(s).text).join() === 'En zona,Alto,Bajo,Subiendo,Bajando,Sin pulso,Sin pulso', 'etiquetas del pulso');
 ok(respiraPill('low', true).text === 'Con margen', 'en carrera, por debajo es margen');
 ok(respiraPill('race', true).text === 'Carrera' && respiraPill('race', true).cls === 'in', 'en carrera y sin previsión todavía, ni alto ni bajo');
+
+ok([0, 1, 2, 3].map((n) => learnText(n).split('\n')[1]).join() === 'Faltan 4 toques,Faltan 3 toques,Faltan 2 toques,Falta 1 toque' && learnText(0).startsWith('Toca el círculo al soltar'), 'midiendo tu ritmo: qué tocar y cuántas veces quedan');
 
 // Los tres datos: clase normal, AMRAP (por metros y por tiempo) y resultado
 const cells = (m) => respiraCells({ left: 100, spm: 170, km: '2,43', ...m }).map((c) => c.join(' ')).join(' | ');

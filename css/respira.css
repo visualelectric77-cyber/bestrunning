@@ -50,6 +50,7 @@
 /* Al empezar, y en cada tramo hasta que tocas, en el sitio de los datos: cómo poner el círculo a tu ritmo */
 .rs-tip { position: absolute; left: 0; right: 0; top: 692px; height: 68px; opacity: 0; transform: translateY(8px); transition: opacity 260ms ease, transform 320ms cubic-bezier(.2, .8, .2, 1); }
 .rs-tip span { position: absolute; left: var(--m); right: var(--m); top: 0; bottom: 0; display: grid; place-items: center; border-radius: 34px; background: #fff; color: #08080a; font-size: 32px; line-height: 34px; font-weight: 700; letter-spacing: -1px; text-align: center; white-space: nowrap; }
+.is-ask .rs-tip { top: 688px; height: 78px; } .is-ask .rs-tip span { white-space: pre-line; font-size: 30px; line-height: 33px; border-radius: 39px; }      /* midiendo tu ritmo: dos líneas */
 .rs-row { transition: opacity 260ms ease; }
 .is-tip .rs-tip { opacity: 1; transform: none; } .is-tip .rs-row { opacity: 0; }
 
@@ -114,6 +115,8 @@
 /* (horizontal: el aviso, en dos líneas, en la columna de la izquierda) */
 .is-land .rs-tip { left: var(--m); right: auto; width: 256px; top: 152px; height: 78px; }
 .is-land .rs-tip span { left: 0; right: 0; border-radius: 24px; padding: 0 16px; font-size: 30px; line-height: 32px; white-space: normal; text-wrap: balance; }
+
+.is-land.is-ask .rs-tip { top: 152px; height: 82px; } .is-land.is-ask .rs-tip span { white-space: pre-line; font-size: 24px; line-height: 25px; padding: 0 12px; letter-spacing: -.6px; }
 
 /* Con la ayuda abierta, el marcador del mundo se aparta entero; quedan los mandos (al tocar), lo que hay que contestar y el candado */
 .pl.is-respira .hud > :not(.hud-check):not(.hud-lockbar):not(.hud-ctl):not(.hud-tools):not(.hud-test) { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }

@@ -14,12 +14,18 @@ import { breathTap, BREATH_TAPS } from '../training/breath.js';
 // El aviso del toque: estos segundos al empezar a correr y, si no has tocado, otra vez en cada tramo nuevo
 const TIP_SEC = 30, TIP_AGAIN_SEC = 12;
 // Medir tu ritmo: lo que espera el primer toque, lo que espera el siguiente y lo que se queda el resultado
-const LEARN_SEC = 40, LEARN_GAP = 12, DONE_SEC = 5;
+const LEARN_SEC = 75, LEARN_GAP = 12, DONE_SEC = 5;
 const CUE = 0.2;                     // la palabra cambia este rato antes que el anillo: da tiempo a reaccionar
 export const SOON_SEC = 12;          // desde aquí, la fila de datos enseña la velocidad que viene
 const coma = (v, d = 1) => (Number(v) || 0).toFixed(d).replace('.', ',');
 const clock = (sec) => { const s = Math.max(0, Math.ceil((Number(sec) || 0) - 1e-6)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/** Midiendo tu ritmo: qué tocar, cuándo y cuántas veces quedan (Nacho, 21 dic: que lo diga, corriendo no se acuerda). */
+export function learnText(done) {
+  const n = Math.max(1, BREATH_TAPS - (Number(done) || 0));
+  return `Toca el círculo al soltar\n${n === 1 ? 'Falta 1 toque' : `Faltan ${n} toques`}`;
+}
 
 /** Cómo va el pulso, en palabras (data-st del pulso grande del reproductor). */
 export function respiraPill(st, race = false) {
@@ -254,7 +260,8 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     if (tipLeft >= 0 && m.index !== tipSeg) { if (tipSeg >= 0) tipLeft = Math.max(tipLeft, TIP_AGAIN_SEC); tipSeg = m.index; }
     const ask = learn === 1 || doneLeft > 0, v = (ask || tipLeft > 0) && m.running && !m.amrap && !m.result && !last.soon && (ask || last.phase !== 'off') && !root.classList.contains('is-cd');
     if (v && !ask) tipLeft = Math.max(0, tipLeft - dt);
-    if (v) text('tipT', learn === 1 ? 'Toca cada vez que sueltes' : doneLeft > 0 ? `Tu ritmo: ${m.rate} al minuto` : 'Toca el círculo al soltar');
+    if (v) text('tipT', learn === 1 ? learnText(taps.length) : doneLeft > 0 ? `Tu ritmo: ${m.rate} al minuto` : 'Toca el círculo al soltar');
+    cls(box, 'ask', 'is-ask', learn === 1);
     cls(box, 'tip', 'is-tip', v);
   }
 
