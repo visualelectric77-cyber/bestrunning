@@ -10,7 +10,7 @@ import { createRoom } from './lucia2/room.js';
 import { worldUrl } from './kit/world.js';
 import { LOGO } from '../../../ui/intro-logo.js';
 import { breathBeat } from '../../hud-lucia.js';
-import { breathSync, breathCarry } from '../../../training/breath.js';
+import { breathSync, breathCarry, breathLead } from '../../../training/breath.js';
 
 export const meta = {
   id: 'lucia',
@@ -392,7 +392,7 @@ export async function createTheme(ctx) {
   const HRC = ['#64D2FF', '#64D2FF', '#30D158', '#FFD60A', '#FF9F0A', '#FF375F'].map((h) => new THREE.Color(h));
   // guía de respiración (evento 'breath' { id, in, out, per }): tantos pasos cogiendo aire · tantos soltándolo. Con la guía
   // encendida Lucía respira a ESE ritmo (pecho, hombros, barra de su pantalla y la luz del pecho); sin ella, con tu pulso.
-  const brg = { on: false, w: 0, in: 3, out: 3, per: 2.2, u: 0, lung: 0, steps: 0, s0: 0, key: '', beat: '' };
+  const brg = { on: false, w: 0, in: 3, out: 3, per: 2.2, u: 0, lung: 0, steps: 0, s0: 0, key: '', beat: '', own: false };      // own: a tu ritmo medido (per manda), no al de las pisadas
   const hr = { bpm: 0, target: 0, zone: 0, max: 0, ph: 0, effort: 0, breath: 0, st: '', stT: 0, was: '', wasT: 0, react: 99 };
   // gestos sin voz, solo cuando significan algo: tu pulso lleva un rato fuera de zona (o acaba de volver), respirar hondo
   // en la vuelta a la calma y celebrar al acabar. La voz manda siempre: si la coach habla, su gesto pasa por delante.
@@ -611,7 +611,7 @@ export async function createTheme(ctx) {
         if (cad.k < 0.01) cad.v = 0;
         else if (cad.v > 0) { P.cad += (cad.v - P.cad) * cad.k; P.T = 120 / P.cad; }
       }
-      phase = (phase + (v > 0.2 ? dt / P.T : 0)) % 1; brg.steps += v > 0.2 ? 2 * dt / P.T : 0;      // v42: pasos que lleva dados (uno cada media zancada)
+      phase = (phase + (v > 0.2 ? dt / P.T : 0)) % 1; brg.steps += v > 0.2 ? (brg.own ? dt * (brg.in + brg.out) / Math.max(0.6, brg.per) : 2 * dt / P.T) : 0;      // v42: pasos que lleva dados (uno cada media zancada)
       { // cuesta: la pendiente del tramo (el reproductor la lleva en workout.segments[i].incline, en %)
         const lab = globalThis.__LUCIA_INCL, live = f.status === 'running' || f.status === 'paused';
         const tg = clamp(lab != null ? Number(lab) || 0 : live ? Number(ctx.workout?.segments?.[f.segIndex]?.incline) || 0 : 0, 0, 15);
@@ -951,10 +951,10 @@ export async function createTheme(ctx) {
       }
       else if (type === 'breath') {
         const per = Number(data?.per) || 0;
-        if (per > 0) { brg.on = true; brg.in = clamp(Math.round(Number(data.in) || 3), 1, 6); brg.out = clamp(Math.round(Number(data.out) || 3), 1, 6); brg.per = clamp(per, 0.6, 8); }
+        if (per > 0) { brg.on = true; brg.in = clamp(Math.round(Number(data.in) || 3), 1, 6); brg.out = clamp(Math.round(Number(data.out) || 3), 1, 6); brg.per = clamp(per, 0.6, 8); brg.own = !!data.own; }
         else brg.on = false;
       }
-      else if (type === 'breathsync') { if (brg.key) { const [a, b] = brg.key.split(':').map(Number), n = a + b; brg.s0 = brg.steps - breathSync((((brg.steps - brg.s0) % n) + n) % n, { in: a }); brg.u = a / n; } }      // el corredor suelta el aire AHORA
+      else if (type === 'breathsync') { if (brg.key) { const [a, b] = brg.key.split(':').map(Number), n = a + b; brg.s0 = brg.steps - breathSync((((brg.steps - brg.s0) % n) + n) % n, { in: a, out: b }, breathLead(brg), brg.own); brg.u = a / n; } }      // el corredor suelta el aire AHORA
       else if (type === 'head') { headFn = typeof data?.pose === 'function' ? data.pose : null; }
       else if (type === 'shots') { shot.on = !!data?.on; }
       else if (type === 'lite') { lite = clamp(Math.round(Number(data?.level) || 0), 0, 2); }      // modo ligero (lo pide el motor si el móvil no llega): menos niebla y sin reflejo, antes que menos resolución

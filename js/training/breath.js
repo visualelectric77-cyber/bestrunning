@@ -12,6 +12,9 @@ export const BREATH_PATTERNS = {
   b33: { id: 'b33', in: 3, out: 3, label: '3 · 3' },
   b23: { id: 'b23', in: 2, out: 3, label: '2 · 3' },
   b22: { id: 'b22', in: 2, out: 2, label: '2 · 2' },
+  // más despacio que las de serie: solo salen si son las tuyas (breathFromPeriod)
+  b34: { id: 'b34', in: 3, out: 4, label: '3 · 4' },
+  b44: { id: 'b44', in: 4, out: 4, label: '4 · 4' },
 };
 
 const BY_ZONE = { warmup: 'b33', walk: 'b33', cooldown: 'b33', jog: 'b33', run: 'b23', fast: 'b22', sprint: 'b22' };
@@ -31,6 +34,67 @@ export function breathCadence(liveSpm, speedKmh) {
   const v = Math.max(0, Number(speedKmh) || 0);
   const est = v < 6.5 ? 95 + 5 * v : 118 + 5 * v;
   return Math.round(Math.min(190, Math.max(100, est)));
+}
+
+/* ── Tu ritmo ──
+ * Las de arriba son las de serie. Si tocas cuatro veces seguidas, una cada vez que sueltas el aire, la app mide a qué ritmo
+ * respiras TÚ y parte de ahí. Se guarda por esfuerzo: { easy, run, fast } = pasos por respiración, con su decimal: el patrón
+ * (2 · 3, 3 · 3…) es el más parecido, pero el círculo va a tu ritmo exacto (breathOwn), no al redondeado. */
+const STEPS = { 4: 'b22', 5: 'b23', 6: 'b33', 7: 'b34', 8: 'b44' };
+const DEF = { easy: 6, run: 5, fast: 4 }, GROUPS = ['easy', 'run', 'fast'];
+export const BREATH_TAPS = 4;
+const total = (p) => p.in + p.out, tenth = (n) => Math.round(n * 10) / 10;
+const near = (n) => BREATH_PATTERNS[STEPS[Math.max(4, Math.min(8, Math.round(n)))]];
+/** Esfuerzo de una zona: 'easy' (andar, trotar, calentar), 'run' o 'fast' (rápido y sprint). */
+export function breathGroup(zone) {
+  const id = breathPattern(zone).id;
+  return id === 'b22' ? 'fast' : id === 'b23' ? 'run' : 'easy';
+}
+/** Lo guardado, limpio: solo esfuerzos conocidos y pasos posibles. Nunca lanza. */
+export function breathMineClean(raw) {
+  const o = {};
+  for (const g of GROUPS) { const n = Number(raw?.[g]); if (n >= 4 && n <= 9) o[g] = tenth(n); }
+  return o;
+}
+/**
+ * Apunta un toque (segundo `t`). taps = los anteriores. → { taps, per }: per = segundos entre respiraciones si los cuatro
+ * últimos van a la par; si no, null. Un toque doble no cuenta; tras un hueco largo se empieza de nuevo.
+ */
+export function breathTap(taps, t) {
+  const l = Array.isArray(taps) ? taps : [], gap = l.length ? t - l[l.length - 1] : 0;
+  if (l.length && gap >= 0 && gap < 0.9) return { taps: l, per: null, extra: true };
+  if (l.length && (gap < 0 || gap > 7)) return { taps: [t], per: null };
+  const n = [...l, t].slice(-BREATH_TAPS);
+  if (n.length < BREATH_TAPS) return { taps: n, per: null };
+  const g = n.slice(1).map((x, i) => x - n[i]);
+  return { taps: n, per: Math.max(...g) / Math.min(...g) <= 1.4 ? (n[n.length - 1] - n[0]) / g.length : null };
+}
+/** Tus pasos por respiración (de 4 a 9, con un decimal) con ese periodo y esa cadencia. */
+export function breathFromPeriod(per, spm) {
+  return Math.max(4, Math.min(9, tenth((Number(per) || 0) * (Number(spm) || 165) / 60)));
+}
+/**
+ * Tus pasos por respiración en una zona, sin redondear; null si no se ha medido nada. En un esfuerzo sin medir, la misma
+ * diferencia con el de serie que en el medido más cercano.
+ */
+export function breathOwn(zone, mine) {
+  const m = breathMineClean(mine), g = breathGroup(zone), at = GROUPS.indexOf(g);
+  if (m[g]) return m[g];
+  const by = GROUPS.filter((k) => m[k]).sort((a, b) => Math.abs(GROUPS.indexOf(a) - at) - Math.abs(GROUPS.indexOf(b) - at))[0];
+  if (!by) return null;
+  let n = DEF[g] + m[by] - DEF[by];
+  GROUPS.forEach((k, i) => { if (m[k]) n = i < at ? Math.min(n, m[k]) : Math.max(n, m[k]); });      // a más esfuerzo, nunca más despacio
+  return tenth(Math.max(4, Math.min(9, n)));
+}
+/** Patrón que toca en una zona contando con lo tuyo. */
+export function breathGoal(zone, mine) {
+  const n = breathOwn(zone, mine);
+  return n ? near(n) : breathPattern(zone);
+}
+/** De un patrón al que toca, de paso en paso: el siguiente (o el mismo, si ya está). */
+export function breathStep(cur, goal) {
+  if (!cur || total(cur) === total(goal)) return goal;
+  return BREATH_PATTERNS[STEPS[total(cur) + Math.sign(total(goal) - total(cur))]];
 }
 
 /** Segundos que dura un ciclo entero (coger aire + soltarlo) con esa cadencia. */
@@ -65,10 +129,17 @@ export function breathPhase(tSec, pattern, spm) {
  * El círculo va con los pasos, pero no puede saber cuándo respiras: empieza en un punto cualquiera. Dos cuentas para que
  * vaya contigo. `sc` = por dónde va el ciclo, en pasos (0 … in+out); devuelven el nuevo, sin perder la fracción de paso
  * (las marcas siguen cayendo con las pisadas).
- *   breathSync(sc, p)        → has tocado al soltar el aire: empieza a soltar ya.
+ *   breathSync(sc, p, lead)  → has tocado al soltar el aire: suelta ya, `lead` pasos por delante (redondeado a la pisada), que
+ *                              es lo que tardas en ver el círculo y hacerle caso. A tu ritmo exacto (own) no hay pisada que cuadrar.
  *   breathCarry(sc, de, a)   → cambia el ritmo del tramo: sigues cogiendo o soltando, a la misma altura, sin volver a empezar.
  */
-export function breathSync(sc, p) { return p.in + frac(sc); }
+export function breathSync(sc, p, lead = 0, own = false) {
+  if (own) return p.in + Math.max(0, Math.min((p.out || 1) - 0.5, lead));
+  const x = frac(sc);
+  return p.in + x + Math.max(0, Math.min(Math.max(0, (p.out || 1) - 1), Math.round(lead - x)));
+}
+/** Lo que tardas en reaccionar a lo que ves, en pasos (per = segundos por respiración). */
+export function breathLead(p, sec = 0.3) { return p.per > 0 ? sec * (p.in + p.out) / p.per : 0; }
 export function breathCarry(sc, from, to) {
   const i = Math.floor(sc), inh = i < from.in, n0 = inh ? from.in : from.out, n1 = inh ? to.in : to.out;
   return (inh ? 0 : to.in) + Math.min(n1 - 1, Math.floor((inh ? i : i - from.in) * n1 / n0)) + frac(sc);

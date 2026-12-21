@@ -10,7 +10,7 @@ import { createRoom } from './lucia/room.js';
 import { worldUrl } from './kit/world.js';
 import { LOGO } from '../../../ui/intro-logo.js';
 import { breathBeat } from '../../hud-lucia.js';
-import { breathSync, breathCarry } from '../../../training/breath.js';
+import { breathSync, breathCarry, breathLead } from '../../../training/breath.js';
 
 export const meta = {
   id: 'lucia',
@@ -1011,7 +1011,7 @@ export async function createTheme(ctx) {
         if (per > 0) { brg.on = true; brg.in = clamp(Math.round(Number(data.in) || 3), 1, 6); brg.out = clamp(Math.round(Number(data.out) || 3), 1, 6); brg.per = clamp(per, 0.6, 8); }
         else brg.on = false;
       }
-      else if (type === 'breathsync') { if (brg.key) { const [a, b] = brg.key.split(':').map(Number), n = a + b; brg.s0 = brg.steps - breathSync((((brg.steps - brg.s0) % n) + n) % n, { in: a }); brg.u = a / n; } }      // el corredor suelta el aire AHORA
+      else if (type === 'breathsync') { if (brg.key) { const [a, b] = brg.key.split(':').map(Number), n = a + b; brg.s0 = brg.steps - breathSync((((brg.steps - brg.s0) % n) + n) % n, { in: a, out: b }, breathLead(brg)); brg.u = a / n; } }      // el corredor suelta el aire AHORA
       else if (type === 'head') { headFn = typeof data?.pose === 'function' ? data.pose : null; }
       else if (type === 'shots') { shot.on = !!data?.on; }
       else if (type === 'lite') { lite = clamp(Math.round(Number(data?.level) || 0), 0, 2); }      // modo ligero (lo pide el motor si el móvil no llega): menos niebla y sin reflejo, antes que menos resolución

@@ -45,7 +45,7 @@ import { boxHudModel, mountBoxHud } from '../player/hud-box.js';
 import { luciaHudModel, mountLuciaHud } from '../player/hud-lucia.js';
 import { mountRespira } from '../player/respira.js';
 import { loadRoute, loadCatalog, applyRouteWorld, worldEligible, worldRouteKm } from '../training/route-class.js';
-import { breathPattern, breathCadence, breathPeriodSec, breathSplit, breathText, breathShouldSpeak, breathSpoken } from '../training/breath.js';
+import { breathGoal, breathOwn, breathStep, breathGroup, breathMineClean, breathFromPeriod, breathCadence, breathPeriodSec, breathSplit, breathText, breathShouldSpeak, breathSpoken } from '../training/breath.js';
 
 /** Hápticas que marca el reloj de la clase (cuenta atrás, cambio de tramo, final): en la app nativa las da el
  *  Apple Watch en la muñeca, así que el iPhone no vibra; en Safari se mantienen. */
@@ -457,6 +457,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
   // Guía de respiración (js/training/breath.js): el patrón del tramo en pasos, con voz al cambiar y un punto que late
   const breathOn = breathGuideOn();
   let breathSt = null;        // lo ya dicho con voz (breathSpoken)
+  let breathMine = breathMineLoad();   // tu ritmo medido con cuatro toques: { easy, run, fast } en pasos por respiración
+  let breathCur = null;       // { p, goal, at }: el patrón de ahora, camino del que toca
   let breathAnims = [];       // animaciones del punto (Web Animations), para pararlas al cambiar de ritmo
   let tvHintT = null;
   let finale = false;         // plano final en curso
@@ -2130,6 +2132,37 @@ export function mount(el, { params = {}, query = {} } = {}) {
   function breathGuideOn() {
     try { return localStorage.getItem('ritmup.breath') === 'on'; } catch { return false; }
   }
+  /** Tu ritmo de respirar, guardado en el móvil: se mide una vez y vale para todas las clases (js/training/breath.js). */
+  function breathMineLoad() {
+    try { return breathMineClean(JSON.parse(localStorage.getItem('ritmup.breath.mine') || '{}')); } catch { return {}; }
+  }
+  /**
+   * El patrón de ahora. Parte del tuyo (o del de serie, si no se ha medido) y, con la pantalla de respirar, al cambiar el
+   * esfuerzo no salta: va de paso en paso, uno al cambiar y otro cada 20 s, para que te dé tiempo a seguirlo.
+   */
+  function breathNow(seg, t) {
+    const goal = breathGoal(seg.zone, breathMine);
+    if (!respira || !breathCur) { if (breathCur?.p !== goal) breathCur = { p: goal, goal, at: t }; return goal; }
+    const turn = breathCur.goal !== goal;
+    if (breathCur.p !== goal && (turn || Math.abs(t - breathCur.at) >= 20)) breathCur = { p: breathStep(breathCur.p, goal), goal, at: t };
+    else if (turn) breathCur.goal = goal;
+    return breathCur.p;
+  }
+  /** El mismo, con lo que dura: con tu ritmo medido, el tuyo exacto (own); en serie o de camino a otro, el de las pisadas. */
+  function breathPace(seg, t, spm) {
+    const p = breathNow(seg, t), n = p === breathGoal(seg.zone, breathMine) ? breathOwn(seg.zone, breathMine) : null;
+    return { p, own: !!n, per: n ? n * 60 / spm : breathPeriodSec(p, spm) };
+  }
+  /** Cuatro toques a la par: este es tu ritmo en este esfuerzo. Desde ya, y para las próximas clases. */
+  function breathLearn(per) {
+    const s = engine?.getState(), seg = s?.segment;
+    if (!seg) return;
+    const live = speedTrack ? Number(speedTrack.view(Date.now())?.cadence) || 0 : 0;
+    breathMine = { ...breathMine, [breathGroup(seg.zone)]: breathFromPeriod(per, breathCadence(live, s.currentSpeed || seg.speed)) };
+    try { localStorage.setItem('ritmup.breath.mine', JSON.stringify(breathMine)); } catch { /* vale para esta clase */ }
+    breathCur = null; cache.rsEv = '';
+    respiraSync(s);
+  }
   /** Para el latido del punto (cambio de ritmo, pausa o fin). */
   function breathStop() {
     for (const a of breathAnims) { try { a.cancel(); } catch { /* ya parada */ } }
@@ -2147,7 +2180,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
       if (cache.brKey) { cache.brKey = ''; cache.brPat = null; breathStop(); for (const el of els) el.hidden = true; }
       return;
     }
-    const p = breathPattern(seg.zone);
+    const p = breathNow(seg, Number(s.totalElapsed) || 0);
     cache.brPat = p;   // lo lee también el marcador de Lucía (luciaSync)
     const spm = breathCadence(speedTrack ? Number(speedTrack.view(Date.now())?.cadence) || 0 : 0, s.currentSpeed);
     const per = breathPeriodSec(p, spm);
@@ -2172,7 +2205,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
           } catch { /* sin animación: queda el patrón escrito */ }
         }
       }
-      sceneEvent('breath', { id: p.id, in: p.in, out: p.out, per: Math.round(per * 100) / 100 });
+      if (!respiraOpen) sceneEvent('breath', { id: p.id, in: p.in, out: p.out, per: Math.round(per * 100) / 100 });      // (abierta la de respirar, se lo manda respiraSync)
     }
     const t = Number(s.totalElapsed) || 0;
     // (con la ayuda a un toque no se dice: se ve, y Nacho no quiere la respiración por encima de la música)
@@ -2200,7 +2233,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
     respiraOpen = on;
     root.classList.toggle('is-respira', on);
     respira.show(on);
-    cache.rsEv = '';
+    cache.rsEv = cache.brKey = '';
     scheduleHudRects();
   }
   /** Abre o cierra la ayuda para respirar. El mundo se aparca y vuelve tal cual; la clase, la voz y la música siguen igual. */
@@ -2225,7 +2258,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
       if (open && !on) respiraOpen = false;
       r0.classList.toggle('is-respira', on);
       respira?.show(on);
-      if (engine) { cache.rsEv = ''; respiraSync(engine.getState()); }
+      cache.rsEv = cache.brKey = '';
+      if (engine) respiraSync(engine.getState());
       scheduleHudRects();
     } catch (err) { respiraOpen = false; r0.classList.remove('is-respira'); respira?.show(false); reportOnce(err); } finally {
       respiraBusy = false;
@@ -2262,22 +2296,26 @@ export function mount(el, { params = {}, query = {} } = {}) {
     const speed = s.currentSpeed || seg.speed;
     const live = speedTrack ? Number(speedTrack.view(Date.now())?.cadence) || 0 : 0;
     const zone = bpm ? clamp(hrZoneOf(bpm, p) || 1, 1, 5) : 0;
+    // tu ritmo se mide en suave, corriendo y con tramo por delante; nunca en mitad de lo fuerte, que es cuando abres la ayuda
+    const easy = breathGroup(seg.zone) === 'easy' && speed >= 6 && !racing;
+    const spm = breathCadence(live, speed), pace = breathPace(seg, at, spm), pat = pace.p;
     respira.update({
+      easy, learn: easy && !am && !breathMine.easy && (Number(s.segRemaining) || 0) > 30, rate: Math.round(60 / pace.per),
       list, segs: list, total: list.reduce((a, g) => a + (Number(g.sec) || 0), 0), index: s.segIndex, at,
       left: am ? Math.min(am.phaseLeftSec, am.capLeft) : s.segRemainingReal ?? s.segRemaining, amrap: am, result: res, running: s.status === 'running',
-      speed, spm: breathCadence(live, speed),
+      speed, spm,
       hr: bpm, st, zone, target, zones, race: racing,
       km: refs.km?.textContent || fmt.km(s.distanceKm),
       next: nx ? { speed: nx.speed, color: zoneColor(nx.zone) } : null, incline: Number(seg.incline) || 0,
     });
     if (!respiraOpen) return;
     // a la Lucía de la ayuda: el patrón del tramo, tu pulso y tu cadencia (en los mundos sin Lucía nadie más se lo manda)
-    const pat = breathPattern(seg.zone), spm = breathCadence(live, speed);
-    const key = `${pat.id}:${bpm}:${zone}:${live}`;
+    const mute = respira.learning();
+    const key = `${mute ? 'mide' : pat.id}:${bpm}:${zone}:${live}`;
     cache.rsN = (cache.rsN || 0) + 1;
     if (cache.rsEv === key && cache.rsN % 16) return;
     cache.rsEv = key;
-    sceneEvent('breath', { id: pat.id, in: pat.in, out: pat.out, per: Math.round(breathPeriodSec(pat, spm) * 100) / 100 });
+    sceneEvent('breath', mute ? { per: 0 } : { id: pat.id, in: pat.in, out: pat.out, own: pace.own, per: Math.round(pace.per * 100) / 100 });
     sceneEvent('hr', { bpm, zone, hrMax: Number(p.hrMax) || 0, st: bpm ? pb?.dataset.st || '' : '' });
     sceneEvent('cadence', { spm });
   }
@@ -4019,7 +4057,10 @@ export function mount(el, { params = {}, query = {} } = {}) {
     if (!b) {
       // Ayuda para respirar: un toque en el círculo al soltar el aire y el círculo sigue contigo (los controles, fuera de él)
       if (respiraOpen && cache.status === 'running' && !e.target.closest('input, .hud-check') && respira?.hit(e.clientX, e.clientY)) {
-        haptic('light'); sceneEvent('breathsync'); respira.synced(); if (cache.ctl) hideCtl();
+        const per = respira.tap(performance.now() / 1000);
+        haptic(per ? 'success' : 'light');
+        if (per) breathLearn(per);      // antes de colocar el círculo: que arranque ya con tu patrón
+        sceneEvent('breathsync'); if (cache.ctl) hideCtl();
         return;
       }
       // Toque en cualquier hueco: muestra/oculta los controles mientras corres

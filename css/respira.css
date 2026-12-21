@@ -40,6 +40,8 @@
 .rs-say { position: absolute; left: 0; right: 0; top: 606px; text-align: center; color: #bfe8ff; }
 .rs-in[data-phase="out"] .rs-say { color: #ff7a47; }
 .rs-in[data-phase="off"] .rs-say { color: rgba(255, 255, 255, .7); }
+.rs-in[data-phase="mine"] .rs-say { color: #fff; }
+.rs-in[data-phase="mine"] .rs-say i { width: 14px; height: 14px; border-radius: 50%; margin-top: -2px; }      /* midiendo tu ritmo: un punto por toque */
 .rs-say b { font-size: 52px; line-height: 50px; height: 50px; font-weight: 700; letter-spacing: -1.9px; }
 .rs-say span { display: flex; justify-content: center; gap: 9px; height: 10px; margin-top: 9px; }
 .rs-say i { width: 26px; height: 6px; border-radius: 3px; background: currentColor; opacity: .24; }

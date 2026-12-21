@@ -2,20 +2,22 @@
 // clase (scene3d.js → setAside) cuando notas que no estás respirando bien. Nacho, 20 dic: «la quiero como opción en todos los
 // mundos 3D», «Lucía debe renderizarse en esa pantalla, no recortes».
 //  · Lucía, la 3D de verdad (la de lucia2.js, sin su nave), de frente como un espejo, a tu cadencia.
-//  · A su alrededor, un anillo de luz que hace de pulmón: se llena por los dos lados al coger aire (hielo) y se vacía al
-//    soltarlo (brasa), con un corte por pisada. Va con las pisadas de ella, no con un reloj: anillo, pecho y pies coinciden.
+//  · A su alrededor, un anillo de luz que hace de pulmón: crece al coger aire (hielo) y encoge al soltarlo (brasa), entre dos
+//    rayas finas que no se mueven: cuando llega a una, toca cambiar, y se ve venir. Un corte por pisada. Va con las pisadas de ella, no con un reloj: anillo, pecho y pies coinciden
+//    (salvo si has medido tu ritmo: entonces manda el tuyo, exacto).
 //  · Esa misma luz le da en la armadura y se ve en el suelo. El aire, unas motas: entran hacia ella y salen de ella.
 // El encuadre lo pide la pantalla (evento 'frame' { cx, cy, r }, en fracciones del lienzo: centro y radio del anillo).
 // Aquí no hay datos ni letras: van en js/player/respira.js, que lee breathBeat.live.
 import { breathBeat } from '../../hud-lucia.js';
 
 const CY = 0.97, R0 = 1.00, RZ = -0.34;       // centro, radio y fondo del anillo (m)
+const R1 = 0.76;      // el anillo, vacío (× R0)
 const HIELO = '#5CC4FF', BRASA = '#FF4A0A';   // coger · soltar (la brasa es el color de la marca)
-const ease = (x) => x * x * (3 - 2 * x);
+const mixN = (a, b, k) => a + (b - a) * k;
 
 // luz del anillo en un punto de su plano; soft = desenfoque (m). La usan el anillo y su reflejo en el suelo
 const RING = /* glsl */ `
-uniform float uLung, uR, uOf, uOn, uGap;
+uniform float uLung, uR, uOf, uOn, uGap, uGuia;
 uniform vec3 uCol, uCore;
 const float PI = 3.14159265;
 float e3(float x) { return x * x * (3.0 - 2.0 * x); }
@@ -23,7 +25,7 @@ vec3 ringLight(vec2 p, float soft) {
   float r = length(p), a = acos(clamp(-p.y / max(r, 1e-4), -1.0, 1.0)) / PI;        // 0 abajo · 1 arriba, por los dos lados
   float d = abs(r - uR), w = max(fwidth(r), 0.0005) + soft;
   float s = max(fwidth(a), 0.0005) + soft * 0.3;
-  float lit = (1.0 - smoothstep(uLung - s, uLung + s, a)) * uOn;
+  float lit = (0.42 + 0.58 * (1.0 - smoothstep(uLung - s, uLung + s, a))) * uOn;
   float cut = 1.0;                                                                      // un corte por pisada
   for (float q = 1.0; q < 6.0; q += 1.0) { if (q >= uOf) break; float g = abs(a - e3(q / uOf)) * PI * uR; cut = min(cut, smoothstep(uGap - w, uGap + w, g)); }
   cut = mix(cut, 1.0, clamp(soft * 9.0, 0.0, 1.0));
@@ -31,6 +33,8 @@ vec3 ringLight(vec2 p, float soft) {
   float fino = 1.0 - smoothstep(0.0085 - w, 0.0085 + w, d), lleno = 1.0 - smoothstep(0.026 - w, 0.026 + w, d);
   vec3 c = uCol * fino * cut * mix(0.10, 0.22, uOn);
   c += mix(uCol, uCore, 1.0 - smoothstep(0.002, 0.024, d)) * lleno * cut * lit * 1.25;
+  float g = min(abs(r - ${(R0 * 1.02).toFixed(3)}), abs(r - ${(R0 * R1).toFixed(3)}));                                               // los topes: lleno y vacío
+  c += vec3(0.62, 0.70, 0.80) * (1.0 - smoothstep(0.004 - w, 0.004 + w, g)) * uGuia * (1.0 - clamp(soft * 30.0, 0.0, 1.0));
   c += uCol * halo * (exp(-d * 20.0) * 0.20 + exp(-d * 5.0) * 0.055);                     // el resplandor
   return c;
 }`;
@@ -57,7 +61,7 @@ export async function createTheme(ctx) {
   const bu = body.material.uniforms;
 
   // ── la luz ──
-  const U = { uLung: { value: 0 }, uR: { value: R0 }, uOf: { value: 3 }, uOn: { value: 0 }, uGap: { value: 0.014 }, uCol: { value: new THREE.Color(HIELO) }, uCore: { value: new THREE.Color(1, 1, 1) } };
+  const U = { uLung: { value: 0 }, uR: { value: R0 }, uOf: { value: 3 }, uOn: { value: 0 }, uGuia: { value: 0 }, uGap: { value: 0.014 }, uCol: { value: new THREE.Color(HIELO) }, uCore: { value: new THREE.Color(1, 1, 1) } };
   const VW = 'varying vec3 vW; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }';
 
   // la armadura refleja el anillo que tiene detrás (en el canto) y una pared blanca muy suave delante (en el volumen)
@@ -132,7 +136,7 @@ export async function createTheme(ctx) {
   const fr = { cx: 0.5, cy: 0.46, r: 0.197 };
   let told = false;      // hasta que la clase mande su ritmo (en la demo de Perfil no lo manda nadie), 3 · 3 tranquilo
   const kIn = new THREE.Color('#E8F7FF'), kOut = new THREE.Color('#FFC39A');
-  let hot = 0;
+  let hot = 0, tap = 0;
   const inst = {
     director: false,
     still: true,      // ni el FOV de la velocidad ni tu cabeza mueven esta cámara: el anillo tiene que caer en su sitio
@@ -146,9 +150,11 @@ export async function createTheme(ctx) {
       // por dónde va la respiración: la lleva Lucía, con sus pisadas (lucia2.js → brg)
       const b = lu._debug.brg, n = b.in + b.out, at = b.u * n, inh = at < b.in, of = inh ? b.in : b.out, ph = (inh ? at : at - b.in) / Math.max(1, of);
       const lung = f.reducedMotion ? (inh ? 1 : 0.5) : b.lung;
-      breathBeat.live = { inh, f: ph, lung, step: Math.min(of - 1, Math.floor(ph * of)), of, w: b.w };
+      breathBeat.live = { inh, f: ph, lung, step: Math.min(of - 1, Math.floor(ph * of)), of, w: b.w, per: b.per, n };
       hot = damp(hot, inh ? 0 : 1, 24, dt); U.uCol.value.copy(cIn).lerp(cOut, hot); U.uCore.value.copy(kIn).lerp(kOut, hot);
-      U.uLung.value = lung; U.uOf.value = of; U.uOn.value = b.w; U.uR.value = R0 * (0.975 + 0.045 * lung * b.w);
+      tap = damp(tap, 0, 3.2, dt);      // un toque tuyo: destello (también mientras mide tu ritmo, con el anillo callado)
+      const sz = mixN(0.88, lung, b.w);
+      U.uLung.value = mixN(1, lung, b.w); U.uOf.value = b.w > 0.3 ? of : 1; U.uOn.value = Math.max(b.w, tap * 0.8); U.uGuia.value = 0.13 * b.w; U.uR.value = R0 * (R1 + (1.02 - R1) * sz) * (1 + 0.012 * tap);
       if (bu.uRingK) bu.uRingK.value = 0.35 + (0.9 + 1.5 * lung) * b.w;
       if (bu.uZone) bu.uZone.value.lerp(U.uCol.value, 0.85);
       PU.uF.value = ph; PU.uInh.value = inh ? 1 : 0; PU.uAir.value = f.reducedMotion ? 0 : b.w; PU.uPx.value = (f.height || 900) * (f.dpr || 2);
@@ -168,6 +174,7 @@ export async function createTheme(ctx) {
     event(type, d) {
       if (type === 'frame') { for (const k of ['cx', 'cy', 'r']) if (Number.isFinite(d?.[k])) fr[k] = d[k]; ctx.rig.snap?.(); return; }
       if (type === 'breath') told = true;
+      if (type === 'breathsync') { tap = 1; hot = 1; }
       if (type === 'shots' || type === 'head') return;      // aquí la cámara no se mueve
       try { lu.event?.(type, d); } catch (e) { console.warn('respira lucía', type, e); }
     },

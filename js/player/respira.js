@@ -4,13 +4,18 @@
 // hacer, y abajo la clase como una cinta que avanza (class-tape.js), con tu pulso encima de lo corrido. También se elige como
 // un mundo más (player.js → respiraWorld): entonces la clase entera va aquí. Se mira a más de medio metro: letra de 24 px o más y cifras grandes. Muda: la música manda.
 //   respiraPill(estado) · pulsePath(puntos, …) → puro (tools/test-respira.mjs)
-// El círculo no puede saber cuándo respiras: un toque dentro, al soltar el aire, y sigue contigo (hit + synced).
-//   mountRespira(raíz, { zoneColor, onFrame }) → { el, update(datos), show(on), layout(), hit(x, y), synced(), destroy() }
+// El círculo no puede saber cuándo respiras: un toque dentro, al soltar el aire, y sigue contigo (hit + tap). Y la primera vez,
+// en el calentamiento, no manda él: se calla, tocas cuatro veces al soltar y aprende a qué ritmo respiras tú (breath.js → breathTap).
+//   mountRespira(raíz, { zoneColor, onFrame }) → { el, update(datos), show(on), layout(), hit(x, y), tap(), learning(), destroy() }
 import { breathBeat } from './hud-lucia.js';
 import { mountTape } from './class-tape.js';
+import { breathTap, BREATH_TAPS } from '../training/breath.js';
 
 // El aviso del toque: estos segundos al empezar a correr y, si no has tocado, otra vez en cada tramo nuevo
 const TIP_SEC = 30, TIP_AGAIN_SEC = 12;
+// Medir tu ritmo: lo que espera el primer toque, lo que espera el siguiente y lo que se queda el resultado
+const LEARN_SEC = 40, LEARN_GAP = 12, DONE_SEC = 5;
+const CUE = 0.2;                     // la palabra cambia este rato antes que el anillo: da tiempo a reaccionar
 export const SOON_SEC = 12;          // desde aquí, la fila de datos enseña la velocidad que viene
 const coma = (v, d = 1) => (Number(v) || 0).toFixed(d).replace('.', ',');
 const clock = (sec) => { const s = Math.max(0, Math.ceil((Number(sec) || 0) - 1e-6)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -113,7 +118,7 @@ const TPL = `
     <div class="rs-rail" data-k="rail"><i></i><i></i><i></i><i></i><i></i><s data-k="goal"></s><s data-k="tail"></s><u data-k="mark"></u><b data-k="min"></b><b data-k="max"></b></div>
   </div>
   <div class="rs-say"><b data-k="word"></b><span data-k="pips"></span></div>
-  <div class="rs-tip"><span>Toca el círculo al soltar</span></div>
+  <div class="rs-tip"><span data-k="tipT">Toca el círculo al soltar</span></div>
   <div class="rs-row">${cell('c0')}${cell('c1')}${cell('c2')}<div class="rs-next" data-k="nextBox"><i data-k="arrow"></i><b data-k="next"></b><small>km/h</small></div></div>
   <div class="rs-tape">
     <div class="rs-track" data-k="track"></div><div class="rs-veil"></div>
@@ -140,7 +145,7 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
   const cls = (n, k, name, on) => { on = !!on; if (last[k] !== on) { last[k] = on; n.classList.toggle(name, on); } };
   const attr = (n, k, name, v) => { if (last[k] !== v) { last[k] = v; n.setAttribute(name, v); } };
   const pulse = [];      // [segundo de clase, ppm | 0 sin señal], desde que empieza la clase aunque la ayuda esté cerrada
-  let m = null, raf = 0, on = false, beat = 0, lastNow = 0, size = '', ring = null, tipLeft = 0, tipSeg = -1, disp = null, nowX = 110, W0 = 440, tapeH = 118;
+  let m = null, raf = 0, on = false, beat = 0, lastNow = 0, size = '', ring = null, tipLeft = 0, tipSeg = -1, taps = [], learn = 0, learnLeft = 0, doneLeft = 0, disp = null, nowX = 110, W0 = 440, tapeH = 118;
 
   /** Se diseña a 440 × 956 (956 × 440 en horizontal) y se escala entero. Le dice a la escena dónde cae el anillo. */
   function layout(force = false) {
@@ -217,22 +222,39 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     lastNow = now;
     layout();
     const b = breathBeat.live, go = m.running && b && b.w > 0.3;
-    text('word', go ? (b.inh ? 'Coge aire' : 'Suelta') : m.running ? '' : 'En pausa');
-    attr(box, 'phase', 'data-phase', go ? (b.inh ? 'in' : 'out') : 'off');
-    const pk = go ? `${b.of}:${b.step}` : '0:0';      // un punto por pisada, como los cortes del anillo
-    if (last.pips !== pk) { last.pips = pk; el.pips.innerHTML = go ? Array.from({ length: b.of }, (_, i) => `<i${i <= b.step ? ' class="on"' : ''}></i>`).join('') : ''; }
+    learnTick(dt);
+    const mine = learn === 1 && m.running, cue = go && (1 - b.f) * b.of * (b.per || 2) / (b.n || 6) < CUE, inh = go && (cue ? !b.inh : b.inh);
+    text('word', mine ? 'A tu aire' : go ? (inh ? 'Coge aire' : 'Suelta') : m.running ? '' : 'En pausa');
+    attr(box, 'phase', 'data-phase', mine ? 'mine' : go ? (inh ? 'in' : 'out') : 'off');
+    // un punto por pisada, como los cortes del anillo; midiendo tu ritmo, uno por toque
+    const n = mine ? BREATH_TAPS : go ? (cue ? b.n - b.of : b.of) : 0, on1 = mine ? taps.length : go && !cue ? b.step + 1 : 0, pk = `${n}:${on1}`;
+    if (last.pips !== pk) { last.pips = pk; el.pips.innerHTML = Array.from({ length: n }, (_, i) => `<i${i < on1 ? ' class="on"' : ''}></i>`).join(''); }
     if (m.hr) { beat = (beat + dt * m.hr / 60) % 1; el.heart.style.transform = `scale(${(1 + 0.14 * Math.exp(-beat * 6)).toFixed(3)})`; }
     if (m.dirty) { m.dirty = false; paint(); }
     tip(dt);
     paintTape(dt);
   }
 
+  /**
+   * Medir tu ritmo (learn: 0 no · 1 midiendo · 2 hecho o desistido). Lo pide el reproductor (m.learn: suave, corriendo y sin
+   * medir todavía) y mientras dura el anillo está callado: si guiara, mediría su ritmo y no el tuyo. Si no tocas, no insiste.
+   */
+  function learnTick(dt) {
+    if (!learn && m.learn && m.running && !root.classList.contains('is-cd')) { learn = 1; learnLeft = LEARN_SEC; taps = []; }
+    if (learn === 1 && m.running) {
+      learnLeft -= dt;
+      if (learnLeft <= 0 || !m.easy || m.amrap) { learn = 2; taps = []; tipLeft = TIP_AGAIN_SEC; }
+    }
+    if (doneLeft > 0 && m.running) doneLeft -= dt;
+  }
+
   /** «Toca el círculo al soltar», en el sitio de los datos. Solo cuenta corriendo (ni en la cuenta atrás ni en pausa), y cede
    *  ante lo urgente: la velocidad que viene y lo de una AMRAP. Se va al tocar y ya no vuelve. */
   function tip(dt) {
     if (tipLeft >= 0 && m.index !== tipSeg) { if (tipSeg >= 0) tipLeft = Math.max(tipLeft, TIP_AGAIN_SEC); tipSeg = m.index; }
-    const v = tipLeft > 0 && m.running && !m.amrap && !m.result && !last.soon && last.phase !== 'off' && !root.classList.contains('is-cd');
-    if (v) tipLeft = Math.max(0, tipLeft - dt);
+    const ask = learn === 1 || doneLeft > 0, v = (ask || tipLeft > 0) && m.running && !m.amrap && !m.result && !last.soon && (ask || last.phase !== 'off') && !root.classList.contains('is-cd');
+    if (v && !ask) tipLeft = Math.max(0, tipLeft - dt);
+    if (v) text('tipT', learn === 1 ? 'Toca cada vez que sueltes' : doneLeft > 0 ? `Tu ritmo: ${m.rate} al minuto` : 'Toca el círculo al soltar');
     cls(box, 'tip', 'is-tip', v);
   }
 
@@ -240,13 +262,25 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     el: wrap, layout,
     /** ¿El toque (px de la ventana) cae dentro del círculo? */
     hit(x, y) { const b = root.getBoundingClientRect(); return on && !!ring && Math.hypot(x - b.left - ring.x, y - b.top - ring.y) <= ring.r * 1.06; },
-    /** Has tocado: fuera el recordatorio y un pulso del nombre, para que se note que te ha hecho caso. */
-    synced() { tipLeft = -1; cls(box, 'tip', 'is-tip', false); try { el.word.animate([{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'cubic-bezier(.2, .8, .2, 1)' }); } catch { /* sin animación */ } },
+    /** ¿Está midiendo tu ritmo? (el anillo, callado) */
+    learning: () => on && learn === 1,
+    /**
+     * Has tocado al soltar el aire (seg = segundo, de cualquier reloj): fuera el recordatorio y un pulso del nombre, para que se
+     * note que te ha hecho caso. → segundos entre tus respiraciones si con este van cuatro a la par; si no, null.
+     */
+    tap(seg) {
+      const r = breathTap(taps, seg); taps = r.taps; tipLeft = -1;
+      if (learn === 1 && !r.per) learnLeft = Math.max(learnLeft, LEARN_GAP);
+      if (r.per) { learn = 2; doneLeft = DONE_SEC; taps = []; }
+      if (learn !== 1 && !(doneLeft > 0)) cls(box, 'tip', 'is-tip', false);
+      try { el.word.animate([{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'cubic-bezier(.2, .8, .2, 1)' }); } catch { /* sin animación */ }
+      return r.per;
+    },
     /** El pulso de antes (clase retomada): la línea no empieza de cero. list: [[segundo de clase, ppm]] */
     seed(list) { if (Array.isArray(list) && list.length) pulse.splice(0, pulse.length, ...list.map((q) => [Number(q[0]) || 0, Number(q[1]) || 0])); },
     /** datos: { list (tramos para la gráfica), segs: [{ sec, speed, zone }], total, index, at, left, running, speed, spm, hr, st,
      *  zone, target ({ min, max } | null), zones, race, km, amrap (getState().amrap) | null, result ({ rounds, extraM, record }) | null,
-     *  next: { speed, color } | null, incline (%) }. En una AMRAP, left y next son los de la parte en curso (trabajo o recupera) */
+     *  next: { speed, color } | null, incline (%), learn (falta medir tu ritmo), easy (esfuerzo suave), rate (respiraciones/min que marca) }. En una AMRAP, left y next son los de la parte en curso (trabajo o recupera) */
     update(d) {
       while (pulse.length && pulse[pulse.length - 1][0] > d.at) pulse.pop();      // si la clase vuelve atrás (⏮), la línea también
       const q = pulse[pulse.length - 1];
@@ -255,7 +289,7 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     },
     show(v) {
       on = !!v; disp = null;
-      tipLeft = TIP_SEC; tipSeg = -1; cls(box, 'tip', 'is-tip', false);
+      tipLeft = TIP_SEC; tipSeg = -1; taps = []; doneLeft = 0; if (learn === 1) learn = 0; cls(box, 'tip', 'is-tip', false);
       if (on) { layout(true); if (m) m.dirty = true; if (!raf) raf = win.requestAnimationFrame(frame); }
     },
     destroy() { on = false; if (raf) win.cancelAnimationFrame(raf); raf = 0; m = null; wrap.remove(); },
