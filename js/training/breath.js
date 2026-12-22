@@ -74,17 +74,16 @@ export function breathFromPeriod(per, spm) {
   return Math.max(4, Math.min(9, tenth((Number(per) || 0) * (Number(spm) || 165) / 60)));
 }
 /**
- * Tus pasos por respiración en una zona, sin redondear; null si no se ha medido nada. En un esfuerzo sin medir, la misma
- * diferencia con el de serie que en el medido más cercano.
+ * Tus pasos por respiración en una zona, sin redondear; null si ahí va el de serie. Lo medido vale SOLO para ese esfuerzo:
+ * respirar despacio al trotar no dice cuánto aire pides corriendo fuerte (22 dic: 18/min en suave le daba 28/min a 12,4 km/h,
+ * en vez de 44). Lo único que pasa de uno a otro: a más esfuerzo, nunca más despacio.
  */
 export function breathOwn(zone, mine) {
   const m = breathMineClean(mine), g = breathGroup(zone), at = GROUPS.indexOf(g);
   if (m[g]) return m[g];
-  const by = GROUPS.filter((k) => m[k]).sort((a, b) => Math.abs(GROUPS.indexOf(a) - at) - Math.abs(GROUPS.indexOf(b) - at))[0];
-  if (!by) return null;
-  let n = DEF[g] + m[by] - DEF[by];
-  GROUPS.forEach((k, i) => { if (m[k]) n = i < at ? Math.min(n, m[k]) : Math.max(n, m[k]); });      // a más esfuerzo, nunca más despacio
-  return tenth(Math.max(4, Math.min(9, n)));
+  let n = DEF[g];
+  GROUPS.forEach((k, i) => { if (m[k]) n = i < at ? Math.min(n, m[k]) : Math.max(n, m[k]); });
+  return n === DEF[g] ? null : n;
 }
 /** Patrón que toca en una zona contando con lo tuyo. */
 export function breathGoal(zone, mine) {
@@ -96,6 +95,8 @@ export function breathStep(cur, goal) {
   if (!cur || total(cur) === total(goal)) return goal;
   return BREATH_PATTERNS[STEPS[total(cur) + Math.sign(total(goal) - total(cur))]];
 }
+/** Segundos entre paso y paso: al apretar, deprisa (en un tramo de 1 min tiene que dar tiempo); al aflojar, con calma. */
+export function breathGap(cur, goal) { return cur && goal && total(goal) < total(cur) ? 8 : 20; }
 
 /** Segundos que dura un ciclo entero (coger aire + soltarlo) con esa cadencia. */
 export function breathPeriodSec(pattern, spm) {

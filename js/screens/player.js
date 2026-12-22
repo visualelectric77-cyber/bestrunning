@@ -45,7 +45,7 @@ import { boxHudModel, mountBoxHud } from '../player/hud-box.js';
 import { luciaHudModel, mountLuciaHud } from '../player/hud-lucia.js';
 import { mountRespira } from '../player/respira.js';
 import { loadRoute, loadCatalog, applyRouteWorld, worldEligible, worldRouteKm } from '../training/route-class.js';
-import { breathGoal, breathOwn, breathStep, breathGroup, breathMineClean, breathFromPeriod, breathCadence, breathPeriodSec, breathSplit, breathText, breathShouldSpeak, breathSpoken } from '../training/breath.js';
+import { breathGoal, breathOwn, breathStep, breathGap, breathGroup, breathMineClean, breathFromPeriod, breathCadence, breathPeriodSec, breathSplit, breathText, breathShouldSpeak, breathSpoken } from '../training/breath.js';
 
 /** Hápticas que marca el reloj de la clase (cuenta atrás, cambio de tramo, final): en la app nativa las da el
  *  Apple Watch en la muñeca, así que el iPhone no vibra; en Safari se mantienen. */
@@ -2138,13 +2138,13 @@ export function mount(el, { params = {}, query = {} } = {}) {
   }
   /**
    * El patrón de ahora. Parte del tuyo (o del de serie, si no se ha medido) y, con la pantalla de respirar, al cambiar el
-   * esfuerzo no salta: va de paso en paso, uno al cambiar y otro cada 20 s, para que te dé tiempo a seguirlo.
+   * esfuerzo no salta: va de paso en paso, uno al cambiar y otro cada poco (breathGap), para que te dé tiempo a seguirlo.
    */
   function breathNow(seg, t) {
     const goal = breathGoal(seg.zone, breathMine);
     if (!respira || !breathCur) { if (breathCur?.p !== goal) breathCur = { p: goal, goal, at: t }; return goal; }
     const turn = breathCur.goal !== goal;
-    if (breathCur.p !== goal && (turn || Math.abs(t - breathCur.at) >= 20)) breathCur = { p: breathStep(breathCur.p, goal), goal, at: t };
+    if (breathCur.p !== goal && (turn || Math.abs(t - breathCur.at) >= breathGap(breathCur.p, goal))) breathCur = { p: breathStep(breathCur.p, goal), goal, at: t };
     else if (turn) breathCur.goal = goal;
     return breathCur.p;
   }

@@ -3,7 +3,7 @@
 import {
   BREATH_PATTERNS, breathPattern, breathCadence, breathPeriodSec, breathRate, breathSplit, breathPhase, breathText,
   breathShouldSpeak, breathSpoken, breathSync, breathCarry,
-  breathLead, breathTap, breathFromPeriod, breathGoal, breathOwn, breathStep, breathGroup, breathMineClean,
+  breathLead, breathTap, breathFromPeriod, breathGoal, breathOwn, breathStep, breathGap, breathGroup, breathMineClean,
 } from '../js/training/breath.js';
 
 let failures = 0;
@@ -109,11 +109,11 @@ section('Tu ritmo, con cuatro toques');
   ok(breathTap(null, 3).taps.length === 1, 'primer toque');
   ok(breathFromPeriod(2, 180) === 6 && breathFromPeriod(2.5, 153) === 6.4 && breathFromPeriod(9, 170) === 9 && breathFromPeriod(0.5, 170) === 4 && breathFromPeriod(NaN, 0) === 4, 'de segundos a pasos, con su decimal y entre 4 y 9');
   { let e = 0; for (let per = 1.7; per <= 3.1; per += 0.05) for (const spm of [150, 160, 170]) e = Math.max(e, Math.abs(breathOwn('jog', { easy: breathFromPeriod(per, spm) }) * 60 / spm - per)); ok(e < 0.021, `el círculo va a tu ritmo exacto, no al redondeado (error ${e.toFixed(3)} s)`); }
-  ok(breathOwn('jog', {}) === null && breathOwn('run', { easy: 6.4 }) === 5.4 && breathOwn('fast', { easy: 4.3 }) === 4, 'sin medir no hay ritmo tuyo; en los otros esfuerzos, la misma diferencia');
+  ok(breathOwn('jog', {}) === null && breathOwn('jog', { easy: 8.3 }) === 8.3 && breathOwn('run', { easy: 8.3 }) === null && breathOwn('fast', { easy: 8.3 }) === null, 'lo medido en suave no frena los tramos fuertes: ahí, el de serie');
   ok(breathSync(0.7, BREATH_PATTERNS.b33, 0.8, true) === 3.8 && breathSync(0.7, BREATH_PATTERNS.b22, 9, true) === 3.5, 'a tu ritmo, el adelanto es el justo');
   const g = (z, m) => { const p = breathGoal(z, m); return p.in + p.out; }, Z = ['jog', 'run', 'fast', 'sprint'];
   ok(Z.every((z) => breathGoal(z, {}) === breathPattern(z) && breathGoal(z, null) === breathPattern(z)), 'sin medir, las de serie');
-  ok(Z.map((z) => g(z, { easy: 7 })).join() === '7,6,5,5', 'más despacio en suave: más despacio en todo');
+  ok(Z.map((z) => g(z, { easy: 7 })).join() === '7,5,4,4' && Z.map((z) => g(z, { fast: 6 })).join() === '6,6,6,6', 'cada esfuerzo con lo suyo, y en suave nunca más deprisa que en fuerte');
   ok(Z.map((z) => g(z, { easy: 4 })).join() === '4,4,4,4', 'nunca más deprisa que 2 · 2');
   let baja = true; for (let e = 4; e <= 8; e++) { const n = Z.map((z) => g(z, { easy: e })); baja &&= n.every((x, i) => !i || x <= n[i - 1]); const f = Z.map((z) => g(z, { fast: e })); baja &&= f.every((x, i) => !i || x <= f[i - 1]); }
   ok(baja, 'a más esfuerzo, nunca más despacio');
@@ -121,6 +121,7 @@ section('Tu ritmo, con cuatro toques');
   ok(JSON.stringify(breathMineClean({ easy: 6.43, run: 99, x: 5, fast: '5' })) === '{"easy":6.4,"fast":5}' && JSON.stringify(breathMineClean('roto')) === '{}', 'un dato roto no pasa');
   ok(breathGroup('sprint') === 'fast' && breathGroup('walk') === 'easy' && breathGroup('run') === 'run', 'los tres esfuerzos');
   let p = BREATH_PATTERNS.b44, n = 0; while (p !== BREATH_PATTERNS.b22 && n < 9) { p = breathStep(p, BREATH_PATTERNS.b22); n++; }
+  ok(breathGap(BREATH_PATTERNS.b44, BREATH_PATTERNS.b22) * 3 <= 24 && breathGap(BREATH_PATTERNS.b22, BREATH_PATTERNS.b44) === 20, 'del suave más lento al rápido, en menos de medio minuto; al aflojar, con calma');
   ok(n === 4 && breathStep(null, BREATH_PATTERNS.b23) === BREATH_PATTERNS.b23 && breathStep(p, p) === p, 'los cambios, de paso en paso');
 }
 
