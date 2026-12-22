@@ -23,12 +23,16 @@ export const PACE_PLANS = {
   '21k': [[2, 600, 150], [2, 780, 180], [1, 1500, 0], [1, 1800, 0]],
 };
 
-/** Semilla de la clase: distancia (1–4) · décimas de km/h · etapa (0–3). P. ej. 10K a 10,5 en etapa 2 → 201052. */
+/** Recordatorio de la semana de carrera: pocos minutos a tu ritmo, para que las piernas lo tengan fresco sin cansarlas. */
+export const PACE_REMINDER = 4;
+for (const k of Object.keys(PACE_PLANS)) PACE_PLANS[k][PACE_REMINDER] = [3, 180, 120];
+
+/** Semilla de la clase: distancia (1–4) · décimas de km/h · etapa (0–3, o 4 = recordatorio). P. ej. 10K a 10,5 en etapa 2 → 201052. */
 export function paceSeed(distanceKey, speedKmh, stage) {
   const d = DIST[distanceKey];
   const tenths = Math.round(Number(speedKmh) * 10);
   if (!d || !(tenths >= 50 && tenths <= 220)) return null;
-  return d * 100000 + tenths * 10 + Math.max(0, Math.min(3, Math.round(Number(stage) || 0)));
+  return d * 100000 + tenths * 10 + Math.max(0, Math.min(PACE_REMINDER, Math.round(Number(stage) || 0)));
 }
 
 /** → { distance, speed, stage } o null si la semilla no es de una sesión a ritmo objetivo. */
@@ -38,7 +42,7 @@ export function parsePaceSeed(seed) {
   const d = KEY[Math.floor(n / 100000)];
   const tenths = Math.floor((n % 100000) / 10);
   const stage = n % 10;
-  if (!d || tenths < 50 || tenths > 220 || stage > 3) return null;
+  if (!d || tenths < 50 || tenths > 220 || stage > PACE_REMINDER) return null;
   return { distance: d, speed: tenths / 10, stage };
 }
 

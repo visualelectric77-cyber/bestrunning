@@ -2,7 +2,7 @@
 // a ritmo objetivo. Uso: node tools/test-fase3.mjs   (sale con código ≠ 0 si algo falla)
 import { planWeek, setPlannerToday } from '../js/training/planner.js';
 import { setGoal } from '../js/training/goal.js';
-import { paceSeed, parsePaceSeed, paceStage, PACE_ID, PACE_PLANS } from '../js/training/goal-pace.js';
+import { paceSeed, parsePaceSeed, paceStage, PACE_ID, PACE_PLANS, PACE_REMINDER } from '../js/training/goal-pace.js';
 import { buildWorkout, workoutFromId, parseWorkoutId } from '../js/training/generator.js';
 import { getTemplate } from '../js/training/templates.js';
 import { wantsEasierNext } from '../js/training/class-debrief.js';
@@ -109,8 +109,8 @@ section('Plan normal: nada cambia', () => {
   const after = [0, 1, 2, 3, 4, 5].map((W) => sig(weekOf(person(), W)));
   ok(JSON.stringify(before) === JSON.stringify(after), 'el plan normal es el mismo antes y después de usar el exigente');
   let pace = 0;
-  for (let W = 0; W < 16; W++) for (const d of weekOf(person({ goal: { distance: '10k', date: addDays(START, 10 * 7 + 6), targetSec: 3300, where: 'cinta' } }), W)) if (d.templateId === PACE_ID) pace++;
-  ok(pace === 0, 'sin el entreno exigente no hay sesiones a ritmo objetivo');
+  for (let W = 0; W < 16; W++) for (const d of weekOf(person({ goal: { distance: '10k', date: addDays(START, 10 * 7 + 6), targetSec: 3300, where: 'cinta' } }), W)) if (d.templateId === PACE_ID) { pace++; ok(W === 10 && parsePaceSeed(parseWorkoutId(d.workout.id)?.seed)?.stage === PACE_REMINDER, `sem ${W}: el recordatorio, en la semana de carrera`); }
+  ok(pace === 1, 'sin el entreno exigente, a ritmo objetivo solo el recordatorio de la semana de carrera');
 });
 
 section('Plan exigente: más calidad, con los mismos frenos', () => {
@@ -164,7 +164,7 @@ section('Bloque de carrera exigente: el día clave, a ritmo objetivo', () => {
     for (const d of days) {
       if (d.templateId === PACE_ID) {
         const p = parsePaceSeed(parseWorkoutId(d.workout.id)?.seed);
-        ok(d.weekday === 4 && d.role === 'hard' && d.minutes >= 30, `sem ${W}: cae en el día clave (jueves), duro`);
+        ok(d.weekday === 4 && (p?.stage === PACE_REMINDER ? d.role === 'moderate' && W === 10 : d.role === 'hard' && d.minutes >= 30), `sem ${W}: cae en el día clave (jueves), duro (o el recordatorio, en la de carrera)`);
         ok(p && p.distance === '10k' && Math.abs(p.speed - v) < 1e-9, `sem ${W}: a la velocidad del objetivo (${p?.speed} = ${v})`);
         ok(/ritmo de 10K/.test(d.intro || '') && d.workout.segments.filter((s) => s.rep).every((s) => s.speed === Math.min(Math.max(v, st.levels.run - 0.3), st.levels.fast + 0.2)), `sem ${W}: bloques a ritmo objetivo y con su aviso`);
         stages.push(p.stage);
@@ -175,6 +175,32 @@ section('Bloque de carrera exigente: el día clave, a ritmo objetivo', () => {
   ok(stages.length >= 3, `hay sesiones a ritmo objetivo en el bloque (${stages.length})`);
   ok(stages.every((s, i) => i === 0 || s >= stages[i - 1]) && stages[stages.length - 1] > stages[0], `y crecen de una semana a otra (${stages.join(' ')})`);
   ok(lightLong === 0, `ningún día largo de semana de carga es una clase ligera (${lightLong})`);
+  ok(stages.filter((x) => x === 3).length === 1 && stages[stages.length - 1] === PACE_REMINDER, 'el bloque más largo seguido llega a salir, y lo último es el recordatorio');
+  // Semana de carrera, en llano y con el recordatorio 3–5 días antes: todas las distancias, días de carrera y esfuerzos
+  let hills = 0; let noRem = 0; let mins = 0; let weeks = 0; let near = 0;
+  for (const distance of ['5k', '10k', '15k', '21k']) for (const wd of [5, 6]) for (const effort of ['hard', null]) for (const hasIncline of [true, false]) {
+    const p = person({ effort, goal: { distance, date: addDays(START, 10 * 7 + wd), targetSec: null, where: 'calle' } });
+    p.treadmill.hasIncline = hasIncline;
+    const days = weekOf(p, 10); weeks++;
+    let rem = 0;
+    for (const d of days) {
+      if (!d.workout || d.race) continue;
+      if (Math.max(...d.workout.segments.map((s) => s.incline || 0)) > 2) hills++;
+      if (d.templateId !== PACE_ID) continue;
+      rem++;
+      const g = d.workout.segments; const w = g.filter((s) => s.rep).reduce((a, s) => a + s.sec, 0);
+      if (w > 540 || w < 180) mins++;
+      if (Math.abs(g.reduce((a, s) => a + s.sec, 0) - d.minutes * 60) > 1) mins++;
+      if (wd - (d.weekday - 1) < 2 || wd - (d.weekday - 1) > 5) near++;
+    }
+    if (rem !== 1) noRem++;
+  }
+  ok(!hills && !noRem && !mins && !near, `semana de carrera: sin cuestas y un recordatorio corto a tiempo (${weeks} planes; ${hills}/${noRem}/${mins}/${near})`);
+  // Ensayo pegado al día clave: no se ponen dos sesiones largas seguidas
+  const pegado = person({ effort: 'hard', goal, schedule: { weekdayMinutes: 20, thursdayMinutes: 50, weekendDay: 6, weekendMinutes: 50, days: { 1: 20, 2: 20, 3: 0, 4: 0, 5: 50, 6: 60, 7: 0 }, reminderTime: '07:00' } });
+  let juntas = 0;
+  for (let W = 0; W < 10; W++) { const l = weekOf(pegado, W); l.forEach((d, i) => { if (d.templateId === PACE_ID && l[i + 1]?.role === 'hard') juntas++; }); }
+  ok(juntas === 0, 'nunca la sesión a ritmo objetivo la víspera de otra dura');
   // 5K
   const st5 = person({ effort: 'hard', goal: { distance: '5k', date: addDays(START, 7 * 7 + 6), targetSec: 1560, where: 'cinta' } });
   let n5 = 0;

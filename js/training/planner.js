@@ -14,7 +14,7 @@ import { TEMPLATES, getTemplate, templatesFor } from './templates.js';
 import { buildWorkout, remateLevelOfId, REMATE_MAX } from './generator.js';
 import { DEFAULT_LEVELS, isHardEffort, raceVamNow } from './levels.js';
 import { raceSpeedFor } from './race.js';
-import { PACE_ID, PACE_LABEL, paceSeed, paceStage } from './goal-pace.js';
+import { PACE_ID, PACE_LABEL, PACE_REMINDER, paceSeed, paceStage } from './goal-pace.js';
 import {
   SEASON_WEEKS, MESO_WEEKS, isTestWeekIndex, phaseOfMeso, themeOfMeso, eventOn, templateMeta,
 } from './season.js';
@@ -567,6 +567,9 @@ function computeWeek(state, W, cache, adapt) {
     // Entreno exigente en las semanas de construcción hacia una carrera: manda lo que pide la distancia, no el tema del mes
     const specific = pushy && gd && gw.stage === 'build';
 
+    // Semana de carrera: en llano. Una cuesta a tres días de la salida solo cansa las piernas
+    const flat = gw && gw.stage === 'race';
+
     // Candidatos por día (con siete días de entreno, menos por día: la búsqueda crece muy deprisa)
     const kCands = train.length >= 7 ? 2 : K_CANDS;
     const pools = [];
@@ -584,6 +587,7 @@ function computeWeek(state, W, cache, adapt) {
       for (const t of pool) {
         // Clases de evento (campo opcional `event`): solo en su evento, y allí con prioridad
         if (t.event && t.event !== d.event?.key) continue;
+        if (flat && (t.requiresIncline || t.category === 'hills')) continue;
         const m = templateMeta(t);
         const lu = lastUse.get(t.id);
         const since = lu ? daysBetween(lu, d.date) : null;
@@ -880,15 +884,21 @@ function resolveDay(state, dateKey, { ignoreOverride = false } = {}) {
   }
   // Entreno exigente con carrera: el día clave de cada semana de construcción es la sesión a tu ritmo objetivo
   // (js/training/goal-pace.js), que crece de una semana a otra. La semilla lleva distancia, velocidad y etapa.
+  // En la semana pico también, aunque ese día no sea «duro» (lo duro es el ensayo del finde): ahí va el bloque más largo
+  // seguido, si no llegas cansado y queda un día en medio antes del ensayo.
+  // En la semana de carrera, para todos: un recordatorio corto a tu ritmo 3–5 días antes.
   let pace = null;
   const gwk = week.info?.goal || null;
-  if (!isOverride && templateId && templateId !== TEST_ID && def.role === 'H' && !def.event && gwk && gwk.stage === 'build'
-    && w === sch.keyDay && isHardEffort(state?.profile) && allows(getTemplate(PACE_ID), minutes)) {
+  const gapToSim = sch.longRun ? Math.abs(sch.longRun - w) : 7;
+  const peakPace = !!gwk?.isLastBuild && def.role === 'M' && gapToSim >= 2 && !['tired', 'return'].includes(week.adapt?.mode);
+  const buildPace = gwk?.stage === 'build' && w === sch.keyDay && (def.role === 'H' || peakPace) && isHardEffort(state?.profile) && allows(getTemplate(PACE_ID), minutes);
+  const reminder = gwk?.stage === 'race' && def.role === 'M';
+  if (!isOverride && templateId && templateId !== TEST_ID && !def.event && (buildPace || reminder)) {
     const g0 = goalOf(state);
     let vam = null;
     try { vam = raceVamNow(state, dateKey).vam; } catch { vam = null; }
     const v = g0 ? raceSpeedFor(g0.distance, { targetSec: g0.targetSec, levels: state?.levels, vam }) : null;
-    const stage = paceStage(gwk.buildIndex, gwk.buildWeeks);
+    const stage = reminder ? PACE_REMINDER : paceStage(gwk.buildIndex, gwk.buildWeeks);
     const sd = v ? paceSeed(g0.distance, v, stage) : null;
     if (sd) { templateId = PACE_ID; seed = sd; slot = 'key'; pace = { distance: g0.distance, speed: v, stage }; }
   }
@@ -903,13 +913,14 @@ function resolveDay(state, dateKey, { ignoreOverride = false } = {}) {
   const race = g ? { distance: g.distance, label: goalDistance(g.distance).label, km: goalDistance(g.distance).km, date: g.date, targetSec: g.targetSec, where: g.where } : null;
   return {
     date: dateKey, weekday: w, kind, slot, templateId, minutes, seed, isOverride, info, race, pace, remate,
-    role: kind === 'rest' ? null : def.role ? ROLE_NAME[def.role] : 'easy',
+    role: kind === 'rest' ? null : pace && !reminder ? ROLE_NAME.H : def.role ? ROLE_NAME[def.role] : 'easy',
     surprise: !isOverride && !!def.surprise,
     focus: !isOverride && kind !== 'rest' && def.focus ? def.focus : null,   // la sesión de la semana que trabaja tu enfoque
     event: !isOverride && def.event ? { key: def.event.key, name: def.event.name } : null,
     // (un cambio automático del plan —js/training/day-fix.js— trae su propia frase: por qué hoy toca esto)
     auto: isOverride && ov?.auto === true,
     intro: kind === 'rest' ? '' : isOverride && typeof ov?.intro === 'string' && ov.intro ? ov.intro : isOverride && !def.role ? ''
+      : pace?.stage === PACE_REMINDER ? `Semana de carrera: unos minutos a tu ritmo de ${PACE_LABEL[pace.distance]}, ${String(pace.speed.toFixed(1)).replace('.', ',')} km/h, para tenerlo fresco. Tiene que saberte a poco.`
       : pace ? `Hoy, tu ritmo de ${PACE_LABEL[pace.distance]}: ${String(pace.speed.toFixed(1)).replace('.', ',')} km/h. Apréndetelo: tiene que salir igual el primer bloque que el último.`
         : introFor(info, def, week.adapt),
   };
@@ -1177,7 +1188,7 @@ export function dayPick(state, dateKey, opts = {}) {
   return {
     date: r.date, kind: r.kind, templateId: r.templateId, minutes: r.minutes, seed: r.seed, isOverride: r.isOverride,
     auto: r.auto === true, race: !!r.race, event: !!r.event, pace: !!r.pace, test: r.templateId === TEST_ID,
-    intensity: r.kind === 'rest' || !t ? null : templateMeta(t).intensity,
+    intensity: r.kind === 'rest' || !t ? null : r.pace?.stage === PACE_REMINDER ? 'moderate' : templateMeta(t).intensity,
     title: t?.title || '', durations: t ? [...t.durations] : [],
   };
 }
