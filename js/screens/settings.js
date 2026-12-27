@@ -1606,7 +1606,7 @@ function aboutHtml(s) {
         <p><b>Ciencia detrás:</b> FC máxima de Tanaka, zonas de Karvonen, VO₂máx de Léger, calorías ACSM y test VAM escalonado.</p>
         <p><b>Voz del coach:</b> Lucía López, <b>voz generada con IA</b> (ElevenLabs v3 en Magnific, con licencia comercial), con la síntesis de voz de Apple como respaldo.</p>
         <p><b>Música:</b> electrónica de artistas de Pixabay (Pixabay Content License; lista completa en Perfil → Música), mezclada en directo por el motor DJ de la app.</p>
-        <p><b>Escenarios 3D:</b> three.js (licencia MIT). Coches del Costa nuevo: «Generic passenger car pack», de Comrade1280 (Sketchfab), licencia CC BY 4.0, adaptados (mallas aligeradas y repintadas). Personas: cuerpos de MakeHuman y animaciones de Quaternius (CC0).</p>
+        <p><b>Escenarios 3D:</b> three.js (licencia MIT). Coches del Costa nuevo: «Generic passenger car pack», de Comrade1280 (Sketchfab), licencia CC BY 4.0, adaptados (mallas aligeradas y repintadas). Personas: cuerpos de MakeHuman y animaciones de Quaternius (CC0). Lucía en «Respirar»: cuerpo de Momentum Human Rig (MHR), de Meta (licencia Apache 2.0), modificado; cabeza y zapatillas de MakeHuman (CC0); cara generada con IA, no es una persona real.</p>
         <p><b>Código:</b> hecha con Claude Code (Opus 5.5).</p>
       </div>
     </div>

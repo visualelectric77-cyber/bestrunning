@@ -76,6 +76,17 @@ Texturas y cielo: los de Neón, Costa y Bosque (CC0, ver arriba). El público y 
 - La nave (`nave-1/`): puente grúa, conductos, tuberías, lámparas, cables, chapa y hormigón de **Poly Haven**, CC0 — https://polyhaven.com.
   La construye y hornea `tools/lucia-lab/salas/hornear-nave.py`
 
+## Lucía humana · pantalla «Respirar» (`assets/world/lucia-humana-1/`)
+
+Solo sale en `themes/respira.js`. Se hace en `tools/respira-lab/humana/` (rama del taller) y se junta con `empaqueta.mjs`; si cambia un
+archivo ya publicado, subir el número de la carpeta: la app los guarda sin conexión.
+
+- Cuerpo y manos (`lucia.bin`): **MHR, Momentum Human Rig v1.2.2, de Meta** — https://github.com/facebookresearch/MHR, **Apache License 2.0**
+  (copia en `LICENSE-MHR.txt`). Modificado: forma, postura, malla y pesos pasados al esqueleto de Lucía.
+- Cabeza, zapatillas (`shoes05`) y base de la piel (`young_caucasian_female2`): **MakeHuman**, CC0.
+- Cara, piel y ropa (`*.webp`): retrato de una mujer ficticia generado con IA (ChatGPT), retocado. No es una persona real.
+- Pelo, tela, luz y movimiento del cuerpo: propios. La carrera es la de Lucía (Riglet et al., CC0).
+
 ## Costa nuevo · paseo a la hora dorada (`assets/world/paseo/`, beta en Perfil › Laboratorio)
 
 El código sale de `tools/costa-lab/` con `tools/costa-lab/herramientas/a-la-app.sh` (no editar la copia de la app). Si

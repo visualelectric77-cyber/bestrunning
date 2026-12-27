@@ -1,7 +1,8 @@
 // RITMUP · la pantalla de respirar (id 'respira'). Es la ayuda de los demás mundos y también un mundo que se elige. Como ayuda, se abre y se cierra sobre CUALQUIER mundo de la
 // clase (scene3d.js → setAside) cuando notas que no estás respirando bien. Nacho, 20 dic: «la quiero como opción en todos los
 // mundos 3D», «Lucía debe renderizarse en esa pantalla, no recortes».
-//  · Lucía, la 3D de verdad (la de lucia2.js, sin su nave), de frente como un espejo, a tu cadencia.
+//  · Lucía, la 3D de verdad (la carrera de lucia2.js, sin su nave), de frente como un espejo, a tu cadencia. Es humana
+//    (respira-humana.js); la robot espera debajo y sale sola si la humana no carga o el móvil no puede con ella.
 //  · A su alrededor, un anillo de luz que hace de pulmón: crece al coger aire (hielo) y encoge al soltarlo (brasa), entre dos
 //    rayas finas que no se mueven: cuando llega a una, toca cambiar, y se ve venir. Un corte por pisada. Va con las pisadas de ella, no con un reloj: anillo, pecho y pies coinciden
 //    (salvo si has medido tu ritmo: entonces manda el tuyo, exacto).
@@ -49,6 +50,9 @@ export async function createTheme(ctx) {
   const rigL = { target: { position: new THREE.Vector3(), lookAt: new THREE.Vector3(), fov: 40, roll: 0, shift: new THREE.Vector2() }, settle: {}, bobScale: 0, snap() {}, window: { dist: 0, on: 0, bottom: -1, floorY: -1e9, shadowK: 0, shadow: new Float32Array(8) }, projectBase: () => 1 };
   const ctxL = Object.create(ctx, { root: { value: lroot }, cameraRoot: { value: camRootL }, rig: { value: rigL }, post: { value: { set() {}, pulse() {} } } });
   const con = (o, fn) => { const p = {}; for (const k in o) { p[k] = G[k]; G[k] = o[k]; } try { return fn(); } finally { for (const k in p) if (p[k] === undefined) delete G[k]; else G[k] = p[k]; } };
+  // Lucía humana: se descarga a la vez que la robot. Con la calidad más baja o si ya se cayó hoy (memoria), ni se intenta
+  const FALLO = 'ritmup.humana', hoy = new Date().toDateString(), lee = () => { try { const [d, k] = (localStorage.getItem(FALLO) || '').split('|'); return d === hoy ? +k || 0 : 0; } catch { return 0; } }, pon = (k) => { try { if (k) localStorage.setItem(FALLO, `${hoy}|${k}`); else localStorage.removeItem(FALLO); } catch { /* sin almacenamiento */ } };
+  const mod = ctx.qualityLevel > 0 && lee() < 3 && !G.__LUCIA_ROBOT ? import('./respira-humana.js').then(async (m) => [m, await m.cargar(THREE)]).catch((e) => { console.warn('respira: sin Lucía humana', e); return null; }) : null;
   const g0 = { m: G.__LUCIA_MODEL, s: G.__LUCIA_SALA }; let lu;
   G.__LUCIA_MODEL = 6; G.__LUCIA_SALA = 'sin';
   try { lu = await (await import('./lucia2.js')).createTheme(ctxL); } finally { if (g0.m === undefined) delete G.__LUCIA_MODEL; else G.__LUCIA_MODEL = g0.m; if (g0.s === undefined) delete G.__LUCIA_SALA; else G.__LUCIA_SALA = g0.s; }
@@ -59,6 +63,9 @@ export async function createTheme(ctx) {
   const path = new Set(); for (let o = body; o && o !== lroot; o = o.parent) path.add(o);
   const hideRest = () => { for (let o = body.parent; o && o !== lroot.parent; o = o.parent) for (const c of o.children) if (!path.has(c)) c.visible = false; if (ghost) ghost.visible = false; };
   const bu = body.material.uniforms;
+  // En cuanto está lista ocupa el sitio de la robot. Se la espera un poco para que salga ya vestida; con mala red, empieza la robot y se cambia después
+  let hum = null, fin = false, t10 = 0; const sh = { v: body.material.vertexShader, f: body.material.fragmentShader };
+  const viste = mod && mod.then(async (r) => { if (!r || fin) return; const h = await r[0].vestir({ ...ctx, root: world, renderer: ctx.renderer, camera: ctx.camera, scene: sc }, body, r[1], sh); if (fin) { h.dispose(); return; } hum = h; try { await h.compila(); } catch { /* se compila al pintar */ } if (!fin) h.ver(true); }).catch((e) => { console.warn('respira: sigue la robot', e); try { hum?.dispose(); } catch { /* nada */ } hum = null; });
 
   // ── la luz ──
   const U = { uLung: { value: 0 }, uR: { value: R0 }, uOf: { value: 3 }, uOn: { value: 0 }, uGuia: { value: 0 }, uGap: { value: 0.014 }, uCol: { value: new THREE.Color(HIELO) }, uCore: { value: new THREE.Color(1, 1, 1) } };
@@ -131,6 +138,8 @@ export async function createTheme(ctx) {
 
   ctx.post.set({ exposure: 1.0, bloomStrength: 0.40, bloomThreshold: 0.88, bloomRadius: 0.44, vignette: 0.10, saturation: 1.06, fxaa: 1, sharp: G.__LUCIA_SHARP ?? 1 });
 
+  if (viste) await Promise.race([viste, new Promise((ok) => setTimeout(ok, 5000))]);
+
   const cIn = new THREE.Color(HIELO), cOut = new THREE.Color(BRASA), v3 = new THREE.Vector3(), m4 = new THREE.Matrix4();
   const bone = (n) => body.skeleton.bones.find((b) => b.name === n), fL = bone('foot_l'), fR = bone('foot_r');
   const fr = { cx: 0.5, cy: 0.46, r: 0.197 };
@@ -146,6 +155,7 @@ export async function createTheme(ctx) {
       const kmh = f.visualSpeed > 0 ? Math.pow((f.visualSpeed * Math.pow(10, 0.85)) / 1.35, 1 / 1.85) : 0;
       con({ __LUCIA_KMH: kmh, __LUCIA_SHOTS: 0, __LUCIA_KEY: 1.25, __LUCIA_LOOK2: { rim: 0.9, fill: 0.30 } }, () => lu.update(f)); hideRest();
       if (bu.uStage) bu.uStage.value *= 0.2;
+      if (hum?.on) { hum.paso(kmh, f.qualityLevel ?? 2); if (!t10) { t10 = performance.now() + 10000; pon(lee() + 1); } else if (t10 > 0 && performance.now() > t10) { t10 = -1; pon(0); } }      // si la app se cierra de golpe antes de 10 s tres veces, hoy sale la robot
 
       // por dónde va la respiración: la lleva Lucía, con sus pisadas (lucia2.js → brg)
       const b = lu._debug.brg, n = b.in + b.out, at = b.u * n, inh = at < b.in, of = inh ? b.in : b.out, ph = (inh ? at : at - b.in) / Math.max(1, of);
@@ -161,7 +171,7 @@ export async function createTheme(ctx) {
 
       // su reflejo y las sombras de contacto de los pies
       body.updateWorldMatrix(true, true);
-      const refl = (f.qualityLevel ?? 2) > 0; mir.visible = refl; FU.uMir.value = refl ? 1 : 0;
+      const refl = (f.qualityLevel ?? 2) > 0; mir.visible = refl && !hum?.on; FU.uMir.value = refl ? 1 : 0;
       if (refl) { mir.matrixWorld.multiplyMatrices(flip, body.matrixWorld); mir.bindMatrixInverse.copy(m4.copy(body.matrixWorld).invert()); }
       [fL, fR].forEach((o, i) => { if (!o) return; v3.setFromMatrixPosition(o.matrixWorld); feet.setComponent(i * 2, v3.x); feet.setComponent(i * 2 + 1, v3.z + 0.05); FU.uFH.value.setComponent(i, Math.exp(-Math.max(0, v3.y - 0.09) * 9)); });
 
@@ -179,7 +189,7 @@ export async function createTheme(ctx) {
       try { lu.event?.(type, d); } catch (e) { console.warn('respira lucía', type, e); }
     },
     resize(s) { lu.resize?.(s); },
-    dispose() { breathBeat.live = null; try { lu.dispose?.(); } catch { /* nada */ } },
+    dispose() { fin = true; if (t10 > 0) pon(0); breathBeat.live = null; try { hum?.dispose(); } catch { /* nada */ } try { lu.dispose?.(); } catch { /* nada */ } },
   };
   return inst;
 }

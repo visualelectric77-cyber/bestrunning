@@ -1,0 +1,63 @@
+// RITMUP · respira-tela.js (Lucía humana) · lo que se mueve solo: pantalón simulado (posiciones + aristas + choque con el cuerpo) y zonas con peso (muelle amortiguado).
+// Todo en el mundo, en metros. Lo que sale se devuelve a la postura de reposo, para que el pintado siga pegado al esqueleto.
+// f: rebotes por segundo de la zona; z: amortiguación (1 = no rebota); m: recorrido máximo en metros. El top sujeta: el pecho se mueve poco y se para pronto.
+const ZONA = [[3.5, 0.24, 0.019], [3.5, 0.24, 0.019], [5.6, 0.26, 0.013], [5.6, 0.26, 0.013], [7.0, 0.26, 0.007], [7.0, 0.26, 0.007], [8.0, 0.24, 0.006], [8.0, 0.24, 0.006]];
+
+export function crear(THREE, T, skel, nodo, bind, vel) {
+  const { n, ne, nb, nc, nf, zonas } = T.h, NB = skel.bones.length, BM = new Float32Array(NB * 16), IR = new Float32Array(NB * 9);      // hueso → mundo, y su giro inverso
+  const M = new THREE.Matrix4(), W0 = new THREE.Matrix4(), M3 = new THREE.Matrix3();
+  const X = new Float32Array(n * 3), P = new Float32Array(n * 3), G = new Float32Array(n * 3), G0 = new Float32Array(n * 3), C = new Float32Array(nc * 3), C0 = new Float32Array(nc * 3), CN = new Float32Array(nc * 3), Cc = new Float32Array(nc * 3);
+  const Fx = new Float32Array(nf * 3), Fn = new Float32Array(nf * 3), pos = new Float32Array(nf * 3), nor = new Float32Array(nf * 3);
+  const bl = zonas.map(() => new THREE.Vector3()), mun = new Float32Array(24), zm = new Float32Array(24), zv = new Float32Array(24), za = new Float32Array(24), z0 = new Float32Array(24); let listo = false; const cer = T.jc.slice();      // punto de la piel más cercano a cada punto de tela: se busca andando por la malla, así puede resbalar
+  const huesos = () => { W0.multiplyMatrices(nodo.matrixWorld, nodo.bindMatrixInverse); for (let i = 0; i < NB; i++) { M.fromArray(skel.boneMatrices, i * 16).premultiply(W0).multiply(bind); M.toArray(BM, i * 16); M3.setFromMatrix4(M).invert(); for (let k = 0; k < 9; k++) IR[i * 9 + k] = M3.elements[k]; } };
+  const piel = (src, idx, w, c, out, dir) => { for (let i = 0; i < c; i++) { const a = i * 3, x = src[a], y = src[a + 1], z = src[a + 2]; let ox = 0, oy = 0, oz = 0; for (let k = 0; k < 4; k++) { const q = w[i * 4 + k]; if (q < 1e-4) continue; const b = idx[i * 4 + k] * 16;
+    ox += q * (BM[b] * x + BM[b + 4] * y + BM[b + 8] * z + (dir ? 0 : BM[b + 12])); oy += q * (BM[b + 1] * x + BM[b + 5] * y + BM[b + 9] * z + (dir ? 0 : BM[b + 13])); oz += q * (BM[b + 2] * x + BM[b + 6] * y + BM[b + 10] * z + (dir ? 0 : BM[b + 14])); } out[a] = ox; out[a + 1] = oy; out[a + 2] = oz; } };
+
+  // Cuánto se mueve depende de la velocidad (suave andando, más cuanto más deprisa) y cada pisada sale distinta: la fuerza cambia al azar en cada apoyo y un poco entre los dos lados.
+  // fz: recorrido propio medido (media lenta) · az_: fuerza de esta pisada · rg: rigidez, también cambia
+  const fz = new Float32Array(8).fill(0.02), pf = new Float32Array(8).fill(1), pm = new Float32Array(8).fill(1), rg = new Float32Array(8).fill(1), sg = new Int8Array(8); let vk = 8, comun = 1;
+  // zonas blandas: una masa colgada de un muelle a su sitio en el hueso
+  function blando(dt) {
+    for (let k = 0; k < 8; k++) { const q = zonas[k], b = q.h * 16, p = q.p; for (let c = 0; c < 3; c++) za[k * 3 + c] = BM[b + c] * p[0] + BM[b + 4 + c] * p[1] + BM[b + 8 + c] * p[2] + BM[b + 12 + c]; }
+    if (!listo) { zm.set(za); z0.set(za); zv.fill(0); }
+    const S = Math.max(2, Math.ceil(dt / 0.004)), h = dt / S; vk += ((+vel.kmh || 8) - vk) * (1 - Math.exp(-dt * 1.2)); const nv = Math.min(1, Math.max(0, (vk - 4) / 12)), sv = 0.28 + 0.80 * nv;
+    for (let k = 0; k < 8; k++) { const [fr, zt, mx] = ZONA[k], w = 2 * Math.PI * fr * rg[k], K = w * w, D = 2 * zt * w; for (let c = 0; c < 3; c++) { const i = k * 3 + c, va = (za[i] - z0[i]) / dt; let m = zm[i], v = zv[i]; for (let s = 1; s <= S; s++) { const a = z0[i] + (za[i] - z0[i]) * s / S; v += (K * (a - m) + D * (va - v)) * h; m += v * h; } zm[i] = m; zv[i] = v; }
+      let dx = zm[k * 3] - za[k * 3], dy = zm[k * 3 + 1] - za[k * 3 + 1], dz = zm[k * 3 + 2] - za[k * 3 + 2]; const l = Math.hypot(dx, dy, dz); if (l > 0.2) { zm.set(za); zv.fill(0); } const s_ = dy > 0 ? 1 : -1; if (s_ !== sg[k]) { sg[k] = s_; if (s_ > 0) { if (!(k & 1)) comun = 1 + 0.20 * (Math.random() + Math.random() - 1); pm[k] = comun * (1 + 0.09 * (Math.random() * 2 - 1)); rg[k] = 1 + 0.07 * (Math.random() * 2 - 1); } }
+      pf[k] += (pm[k] - pf[k]) * (1 - Math.exp(-dt * 14)); fz[k] += (Math.min(l, 0.08) - fz[k]) * (1 - Math.exp(-dt * 0.8)); const tp = mx * 1.45, q_ = l * pf[k] * mx * sv / Math.max(1.45 * fz[k], 0.002), e = l > 1e-6 ? tp * Math.tanh(q_ / tp) / l : 0; dx *= e; dy *= e; dz *= e;
+      mun[k * 3] = dx; mun[k * 3 + 1] = dy; mun[k * 3 + 2] = dz; const r = zonas[k].h * 9; bl[k].set(IR[r] * dx + IR[r + 3] * dy + IR[r + 6] * dz, IR[r + 1] * dx + IR[r + 4] * dy + IR[r + 7] * dz, IR[r + 2] * dx + IR[r + 5] * dy + IR[r + 8] * dz); }
+    z0.set(za);
+  }
+  const arista = (I, L, c, kE, kC) => { for (let e = 0; e < c; e++) { const a = I[e * 2], b = I[e * 2 + 1], i = a * 3, j = b * 3, wa = 1 - T.pin[a], wb = 1 - T.pin[b], w = wa + wb; if (w < 1e-3) continue; const dx = X[j] - X[i], dy = X[j + 1] - X[i + 1], dz = X[j + 2] - X[i + 2], l = Math.sqrt(dx * dx + dy * dy + dz * dz) + 1e-9, d = (l - L[e]) / l, s = d * (d > 0 ? kE : kC) / w, sa = s * wa, sb = s * wb; X[i] += dx * sa; X[i + 1] += dy * sa; X[i + 2] += dz * sa; X[j] -= dx * sb; X[j + 1] -= dy * sb; X[j + 2] -= dz * sb; } };
+  const ld = new Int8Array(n), lc = new Int8Array(nc); for (let i = 0; i < n; i++) ld[i] = Math.abs(T.Y[i * 3]) > 0.012 ? Math.sign(T.Y[i * 3]) : 0; for (let i = 0; i < nc; i++) lc[i] = Math.abs(T.cp[i * 3]) > 0.012 ? Math.sign(T.cp[i * 3]) : 0;
+  const cmp = new Float32Array(n), gra = new Float32Array(n), com = new Float32Array(nf); for (let e = 0; e < ne; e++) { gra[T.E[e * 2]]++; gra[T.E[e * 2 + 1]]++; }      // cuánto se encoge la tela en cada sitio: ahí salen arrugas
+  const encoge = () => { cmp.fill(0); for (let e = 0; e < ne; e++) { const i = T.E[e * 2], j = T.E[e * 2 + 1], a = i * 3, b = j * 3, dx = X[a] - X[b], dy = X[a + 1] - X[b + 1], dz = X[a + 2] - X[b + 2], c = 1 - Math.sqrt(dx * dx + dy * dy + dz * dz) / T.le[e]; if (c > 0) { cmp[i] += c; cmp[j] += c; } } for (let i = 0; i < n; i++) cmp[i] /= gra[i] || 1; for (let i = 0; i < nf; i++) { let x = 0; for (let k = i * 8; k < i * 8 + 8; k++) x += T.Sw[k] * cmp[T.Si[k]]; com[i] += (x - com[i]) * 0.45; } };
+  let vez = 0;
+  // aire: rachas al azar que nunca se repiten. rz empuja hacia atrás, rx de lado; cada punto las recibe distintas según dónde esté
+  const ra = [0, 1, 2, 3].map(() => ({ x: 0, m: 0, n: 0 })), VI = [[4, 4], [3.2, 0], [0.5, 0.5], [1.2, 0]], az = [Math.random() * 99, Math.random() * 99, Math.random() * 99]; let ta = 0; const VT = [0, 0, 0];
+  const racha = (dt) => { ta += dt; ra.forEach((s, k) => { if (ta > s.n) { s.n = ta + 0.18 + Math.random() * 1.1; s.m = VI[k][0] * (Math.random() * 2 - 1) + VI[k][1]; } s.x += (s.m - s.x) * (1 - Math.exp(-dt * 5)); }); };
+  // por turnos, uno de cada diez puntos vuelve a buscar en todo el cuerpo cuál es su piel más cercana: así nunca se pierde
+  function busca() { vez = (vez + 1) % 10; for (let i = vez; i < n; i += 10) { const a = i * 3, x = X[a], y = X[a + 1], z = X[a + 2], l = ld[i]; let bd = 9, m = cer[i]; for (let q = 0, j = 0; q < nc; q++, j += 3) { const dy = y - Cc[j + 1]; if (dy > 0.09 || dy < -0.09 || l * lc[q] < 0) continue; const dx = x - Cc[j], dz = z - Cc[j + 2], d = dx * dx + dy * dy + dz * dz; if (d < bd) { bd = d; m = q; } } cer[i] = m; } }
+  function choque(u) {
+    for (let i = 0; i < n; i++) { const a = i * 3; let c0 = cer[i], bj = c0 * 3, e0 = X[a] - Cc[bj], e1 = X[a + 1] - Cc[bj + 1], e2 = X[a + 2] - Cc[bj + 2], bd = e0 * e0 + e1 * e1 + e2 * e2; for (let v = 0, m = c0; v < 4; v++) { for (let k = 0; k < 8; k++) { const q = T.ve[c0 * 8 + k]; if (ld[i] * lc[q] < 0) continue; const j = q * 3, dx = X[a] - Cc[j], dy = X[a + 1] - Cc[j + 1], dz = X[a + 2] - Cc[j + 2], d = dx * dx + dy * dy + dz * dz; if (d < bd) { bd = d; m = q; } } if (m === c0) break; c0 = m; } cer[i] = c0; bj = c0 * 3;
+      const nx = CN[bj], ny = CN[bj + 1], nz = CN[bj + 2], d = (X[a] - Cc[bj]) * nx + (X[a + 1] - Cc[bj + 1]) * ny + (X[a + 2] - Cc[bj + 2]) * nz, q = 0.0100 - d;
+      if (q > 0) { X[a] += nx * q; X[a + 1] += ny * q; X[a + 2] += nz * q; for (let c = 0; c < 3; c++) P[a + c] += (X[a + c] - P[a + c]) * 0.35 * u; }      // al rozar, la piel la arrastra
+    } }
+  function paso(dt) { racha(dt); const rz = ra[0].x, rx = ra[1].x, afl = 0.35 + 0.65 * Math.min(1, Math.max(0, ra[2].x)), ro = 1 + 0.35 * ra[3].x;
+    piel(T.Y, T.oi, T.ow, n, G, false); piel(T.cp, T.ci, T.cw, nc, C, false); piel(T.cn, T.ci, T.cw, nc, CN, true);
+    for (let i = 0; i < nc; i++) { const a = i * 3, l = 1 / (Math.sqrt(CN[a] * CN[a] + CN[a + 1] * CN[a + 1] + CN[a + 2] * CN[a + 2]) + 1e-9); CN[a] *= l; CN[a + 1] *= l; CN[a + 2] *= l; for (let k = 0; k < 8; k++) { const w = T.cz[i * 8 + k]; if (w > 0.01) { C[a] += w * mun[k * 3]; C[a + 1] += w * mun[k * 3 + 1]; C[a + 2] += w * mun[k * 3 + 2]; } } }
+    if (!listo) { cer.set(T.jc); X.set(G); P.set(G); G0.set(G); C0.set(C); listo = true; }
+    const S = Math.min(4, Math.max(2, Math.round(dt / 0.0085))), h = dt / S, g = 9.8 * h * h, dr = Math.exp(-h * 3.2 * Math.max(0.5, ro)), hh = h * h;
+    for (let s = 1; s <= S; s++) { const u = s / S; for (let i = 0; i < nc * 3; i++) Cc[i] = C0[i] + (C[i] - C0[i]) * u; if (s === 1) busca();
+      for (let i = 0; i < n; i++) { const w = T.pin[i], a = i * 3, px = T.Y[a] * 11, pz = T.Y[a + 2] * 13, py = T.Y[a + 1] * 9, li = (1 - w) * hh, n1 = Math.sin(px + ta * 7.3 + az[0]) * Math.sin(pz - ta * 5.1 + az[1]), n2 = Math.sin(px * 1.7 - ta * 9.7 + az[2] + py) * Math.sin(pz * 1.3 + ta * 3.7 + az[0]); VT[0] = (rx + 5.5 * n1) * li; VT[1] = 2.5 * n2 * li; VT[2] = (-rz + 6.0 * n2) * li; for (let c = 0; c < 3; c++) { const j = a + c, t = G0[j] + (G[j] - G0[j]) * u, x = X[j]; let y = x + (x - P[j]) * dr - (c === 1 ? g : 0) + VT[c]; P[j] = x; y += (t - y) * (w + (1 - w) * 0.012 * afl); const o = y - t; if (o > 0.045) y = t + 0.045; else if (o < -0.045) y = t - 0.045; X[j] = y; } }
+      for (let k = 0; k < 4; k++) { arista(T.E, T.le, ne, 0.95, 0.35); if (k & 1) arista(T.B, T.lb, nb, 0.10, 0.10); choque(k === 3 ? 1 : 0); } }
+    G0.set(G); C0.set(C);
+  }
+  function pinta() {
+    for (let i = 0; i < nf; i++) { let x = 0, y = 0, z = 0; for (let k = i * 8; k < i * 8 + 8; k++) { const w = T.Sw[k]; if (w === 0) continue; const j = T.Si[k] * 3; x += w * X[j]; y += w * X[j + 1]; z += w * X[j + 2]; } Fx[i * 3] = x; Fx[i * 3 + 1] = y; Fx[i * 3 + 2] = z; }
+    Fn.fill(0); const F = T.F; for (let t = 0; t < F.length; t += 3) { const a = F[t] * 3, b = F[t + 1] * 3, c = F[t + 2] * 3, ux = Fx[b] - Fx[a], uy = Fx[b + 1] - Fx[a + 1], uz = Fx[b + 2] - Fx[a + 2], vx = Fx[c] - Fx[a], vy = Fx[c + 1] - Fx[a + 1], vz = Fx[c + 2] - Fx[a + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; Fn[a] += nx; Fn[a + 1] += ny; Fn[a + 2] += nz; Fn[b] += nx; Fn[b + 1] += ny; Fn[b + 2] += nz; Fn[c] += nx; Fn[c + 1] += ny; Fn[c + 2] += nz; }
+    for (let i = 0; i < nf; i++) { let a0 = 0, a1 = 0, a2 = 0, b0 = 0, b1 = 0, b2 = 0, c0 = 0, c1 = 0, c2 = 0, tx = 0, ty = 0, tz = 0; for (let k = 0; k < 4; k++) { const w = T.fw[i * 4 + k]; if (w < 1e-4) continue; const b = T.fi[i * 4 + k] * 16; a0 += w * BM[b]; a1 += w * BM[b + 1]; a2 += w * BM[b + 2]; b0 += w * BM[b + 4]; b1 += w * BM[b + 5]; b2 += w * BM[b + 6]; c0 += w * BM[b + 8]; c1 += w * BM[b + 9]; c2 += w * BM[b + 10]; tx += w * BM[b + 12]; ty += w * BM[b + 13]; tz += w * BM[b + 14]; }
+      const m0 = b1 * c2 - b2 * c1, m1 = b2 * c0 - b0 * c2, m2 = b0 * c1 - b1 * c0, dt = 1 / (a0 * m0 + a1 * m1 + a2 * m2), j = i * 3, x = Fx[j] - tx, y = Fx[j + 1] - ty, z = Fx[j + 2] - tz, p0 = c1 * a2 - c2 * a1, p1 = c2 * a0 - c0 * a2, p2 = c0 * a1 - c1 * a0, q0 = a1 * b2 - a2 * b1, q1 = a2 * b0 - a0 * b2, q2 = a0 * b1 - a1 * b0;
+      pos[j] = (m0 * x + m1 * y + m2 * z) * dt; pos[j + 1] = (p0 * x + p1 * y + p2 * z) * dt; pos[j + 2] = (q0 * x + q1 * y + q2 * z) * dt; const u = Fn[j], v = Fn[j + 1], w = Fn[j + 2]; nor[j] = (m0 * u + m1 * v + m2 * w) * dt; nor[j + 1] = (p0 * u + p1 * v + p2 * w) * dt; nor[j + 2] = (q0 * u + q1 * v + q2 * w) * dt; const l = 1 / (Math.sqrt(nor[j] * nor[j] + nor[j + 1] * nor[j + 1] + nor[j + 2] * nor[j + 2]) + 1e-12); nor[j] *= l; nor[j + 1] *= l; nor[j + 2] *= l; }
+  }
+  return { bl, pos, nor, com, mun, mide: { ms: 0 }, mueve(dt) { const t0 = performance.now(); huesos(); blando(dt); paso(dt); encoge(); pinta(); this.mide.ms += (performance.now() - t0 - this.mide.ms) * 0.05; } };
+}
