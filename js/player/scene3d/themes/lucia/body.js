@@ -1157,5 +1157,5 @@ export async function createBody(ctx, { base, ENV, U, model = 5 }) {
     U.uMat.value = clamp(globalThis.__LUCIA_MAT ?? 1, 0, 1); { const sb = globalThis.__LUCIA_SB; if (sb) U.uSB.value.set(sb[0], sb[1], sb[2]); }
     return SEG;
   }
-  return { mesh, update, feetIn, segments, smear, head, clips, bones, byName, dbg, get runK() { return runK; } };
+  return { mesh, update, feetIn, segments, smear, head, clips, bones, byName, dbg, fino: FINE, get runK() { return runK; } };
 }

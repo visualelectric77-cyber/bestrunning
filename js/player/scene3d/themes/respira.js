@@ -65,7 +65,7 @@ export async function createTheme(ctx) {
   const bu = body.material.uniforms;
   // En cuanto está lista ocupa el sitio de la robot. Se la espera un poco para que salga ya vestida; con mala red, empieza la robot y se cambia después
   let hum = null, fin = false, t10 = 0; const sh = { v: body.material.vertexShader, f: body.material.fragmentShader };
-  const viste = mod && mod.then(async (r) => { if (!r || fin) return; const h = await r[0].vestir({ ...ctx, root: world, renderer: ctx.renderer, camera: ctx.camera, scene: sc }, body, r[1], sh); if (fin) { h.dispose(); return; } hum = h; try { await h.compila(); } catch { /* se compila al pintar */ } if (!fin) h.ver(true); }).catch((e) => { console.warn('respira: sigue la robot', e); try { hum?.dispose(); } catch { /* nada */ } hum = null; });
+  const viste = mod && mod.then(async (r) => { if (!r || fin) return; const h = await r[0].vestir({ ...ctx, cuerpo: lu._debug.body, root: world, renderer: ctx.renderer, camera: ctx.camera, scene: sc }, body, r[1], sh); if (fin) { h.dispose(); return; } hum = h; try { await h.compila(); } catch { /* se compila al pintar */ } if (!fin) h.ver(true); }).catch((e) => { console.warn('respira: sigue la robot', e); try { hum?.dispose(); } catch { /* nada */ } hum = null; });
 
   // ── la luz ──
   const U = { uLung: { value: 0 }, uR: { value: R0 }, uOf: { value: 3 }, uOn: { value: 0 }, uGuia: { value: 0 }, uGap: { value: 0.014 }, uCol: { value: new THREE.Color(HIELO) }, uCore: { value: new THREE.Color(1, 1, 1) } };

@@ -1,7 +1,7 @@
 // RITMUP · respira-tela.js (Lucía humana) · lo que se mueve solo: pantalón simulado (posiciones + aristas + choque con el cuerpo) y zonas con peso (muelle amortiguado).
 // Todo en el mundo, en metros. Lo que sale se devuelve a la postura de reposo, para que el pintado siga pegado al esqueleto.
 // f: rebotes por segundo de la zona; z: amortiguación (1 = no rebota); m: recorrido máximo en metros. El top sujeta: el pecho se mueve poco y se para pronto.
-const ZONA = [[3.5, 0.24, 0.019], [3.5, 0.24, 0.019], [5.6, 0.26, 0.013], [5.6, 0.26, 0.013], [7.0, 0.26, 0.007], [7.0, 0.26, 0.007], [8.0, 0.24, 0.006], [8.0, 0.24, 0.006]];
+const ZONA = [[3.3, 0.20, 0.022], [3.3, 0.20, 0.022], [5.6, 0.26, 0.013], [5.6, 0.26, 0.013], [7.0, 0.26, 0.007], [7.0, 0.26, 0.007], [8.0, 0.24, 0.006], [8.0, 0.24, 0.006]];
 
 export function crear(THREE, T, skel, nodo, bind, vel) {
   const { n, ne, nb, nc, nf, zonas } = T.h, NB = skel.bones.length, BM = new Float32Array(NB * 16), IR = new Float32Array(NB * 9);      // hueso → mundo, y su giro inverso
