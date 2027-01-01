@@ -16,20 +16,22 @@ import { RenderPass } from '../../vendor/three/examples/jsm/postprocessing/Rende
 import { ShaderPass } from '../../vendor/three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../../vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { clamp } from './util.js';
+import { Lente } from './cine-lente.js';
 
 /** Límites duros de la dirección de arte (§15.1). */
 export const POST_LIMITS = Object.freeze({
   exposure: [0.35, 1.0], bloomStrength: [0, 0.6], bloomThreshold: [0.85, 4], bloomRadius: [0, 0.45],
   vignette: [0, 0.45], saturation: [0, 1.15], fxaa: [0, 1], sharp: [0, 1], pulse: 0.1,
+  cine: [0, 1], lenF: [0, 200], lenN: [1.2, 22], lenS: [0.2, 100], lenH: [12, 48],      // revelado de cine y objetivo (focal mm, diafragma, enfoque m, alto del sensor mm); lenF 0 = sin desenfoque
 });
 
 export const POST_DEFAULTS = Object.freeze({
   toneMapping: 'aces', exposure: 0.9, bloomStrength: 0.32, bloomThreshold: 0.9, bloomRadius: 0.18, vignette: 0.22,
-  saturation: 1, fxaa: 0, sharp: 0,
+  saturation: 1, fxaa: 0, sharp: 0, cine: 0, lenF: 0, lenN: 2.8, lenS: 4, lenH: 36,
 });
 
 const TM_KEYS = ['aces', 'agx', 'neutral'];
-const NUM_KEYS = ['exposure', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'vignette', 'saturation', 'fxaa', 'sharp'];
+const NUM_KEYS = ['exposure', 'bloomStrength', 'bloomThreshold', 'bloomRadius', 'vignette', 'saturation', 'fxaa', 'sharp', 'cine', 'lenF', 'lenN', 'lenS', 'lenH'];
 
 /** Copia en `dst` los ajustes válidos de `o`, siempre dentro de POST_LIMITS. Devuelve dst. */
 export function sanitizePost(dst, o) {
@@ -91,6 +93,7 @@ const FINAL = {
     uTexel: { value: null },   // 1 / (ancho, alto) del búfer en píxeles reales (lo pone createPost)
     tEdges: { value: null },   // `sharp`, paso 2: la imagen de EDGES
     uSharp: { value: 0 },
+    uCine: { value: 0 },
   },
   vertexShader: /* glsl */ `
 varying vec2 vUv;
@@ -124,7 +127,11 @@ vec3 fxaa(vec2 uv) {
   }
   return res / max(1.0 - dot(res, LUM), 0.015);
 }
-uniform sampler2D tEdges; uniform float uSharp;
+uniform sampler2D tEdges; uniform float uSharp, uCine;
+// REVELADO teal & orange: cada color se acerca al eje naranja - azul verdoso (la piel y las lámparas, a un lado; las sombras, al otro). Las luces fuertes conservan su color: el de la zona se tiene que leer
+vec3 revela(vec3 c, vec2 px) { float l = dot(c, vec3(0.299, 0.587, 0.114)); vec3 k = c - l; const vec3 eo = vec3(0.701, -0.113, -0.588) / 0.9219; float a = dot(k, eo); vec3 p = k - eo * a; float vivo = smoothstep(0.50, 0.85, max(c.r, max(c.g, c.b))), pi = smoothstep(0.0, 0.10, a);
+  k = eo * a * mix(1.10, 1.02, pi) + p * mix(mix(0.50, 0.46, pi), 0.90, vivo); float s = l * l * (3.0 - 2.0 * l); l = mix(l, s, 0.34); vec3 o = l + k * mix(1.0, 0.94, vivo);
+  o += vec3(-0.042, 0.011, 0.040) * (1.0 - smoothstep(0.03, 0.46, l)) * smoothstep(0.0, 0.05, l + 0.02) + vec3(0.026, 0.006, -0.026) * smoothstep(0.34, 0.80, l); o = 0.012 + o * 0.988; return o; }
 // Catmull-Rom en 5 lecturas (las esquinas pesan casi nada), acotado entre los cuatro píxeles vecinos con un pelo de margen
 vec3 upscale(vec2 uv) {
   vec2 px = uv / uTexel, c = floor(px - 0.5) + 0.5, f = px - c;
@@ -151,6 +158,7 @@ void main() {
   col = toneMapping(col);
 #endif
   gl_FragColor = linearToOutputTexel(vec4(col, 1.0));
+  if (uCine > 0.0) { vec3 o = revela(gl_FragColor.rgb, gl_FragCoord.xy); float l = dot(o, vec3(0.299, 0.587, 0.114)), g = hash12(floor(gl_FragCoord.xy / 1.5) + uSeed) + hash12(floor(gl_FragCoord.xy / 1.5 + 0.5) + uSeed * 1.7) - 1.0; o += g * 0.021 * (1.0 - 0.75 * smoothstep(0.25, 0.9, l)); gl_FragColor.rgb = mix(gl_FragColor.rgb, clamp(o, 0.0, 1.0), uCine); }
   gl_FragColor.rgb += (hash12(gl_FragCoord.xy + uSeed) - 0.5) / 255.0;
 }`,
 };
@@ -164,6 +172,7 @@ export function createPost(THREE, renderer, scene, camera) {
   let final = null;
   let edges = null;    // pase y destino de `sharp`: solo existen mientras un escenario lo pide
   let edgesRT = null;
+  let lente = null;    // objetivo de cine: solo existe mientras un escenario lo pide
   let bloomScale = 0.5;
   let bloomOn = true;
   let samples = 0;
@@ -214,6 +223,12 @@ export function createPost(THREE, renderer, scene, camera) {
     composer.insertPass(edges, composer.passes.indexOf(final));
   }
 
+  function ponLente() {
+    for (const t of [composer.renderTarget1, composer.renderTarget2]) if (!t.depthTexture) { t.depthTexture = new THREE.DepthTexture(t.width, t.height, THREE.UnsignedIntType); t.dispose(); }
+    lente = new Lente(THREE, camera); lente.o = { f: 50, n: 2.8, s: 4, h: 36 }; composer.insertPass(lente, composer.passes.indexOf(bloom));
+  }
+  function quitaLente() { if (!lente) return; composer?.removePass(lente); lente.dispose(); lente = null; }
+
   function dropEdges() {
     if (!edges) return;
     composer?.removePass(edges);
@@ -226,7 +241,7 @@ export function createPost(THREE, renderer, scene, camera) {
 
   function teardown() {
     if (!composer) return;
-    dropEdges();
+    dropEdges(); quitaLente();
     for (const p of composer.passes) p.dispose?.();
     composer.renderTarget1.dispose();
     composer.renderTarget2.dispose();
@@ -268,7 +283,7 @@ export function createPost(THREE, renderer, scene, camera) {
     /** Libera los render targets (pausa larga en segundo plano); configure() los recrea. */
     release() { teardown(); },
     /** Tras recuperar un contexto WebGL perdido: suelta las referencias sin borrar objetos del contexto viejo. */
-    forget() { composer = null; bloom = null; final = null; edges = null; edgesRT = null; },
+    forget() { composer = null; bloom = null; final = null; edges = null; edgesRT = null; lente = null; },
     setSize(cw, ch, pr) {
       w = cw; h = ch; dpr = pr;
       if (composer) { composer.setPixelRatio(pr); composer.setSize(cw, ch); }
@@ -292,6 +307,8 @@ export function createPost(THREE, renderer, scene, camera) {
       seed = (seed + 17.17) % 1000;
       u.uSeed.value = seed;
       u.uAA.value = cur.fxaa > 0.5 ? 1 : 0;
+      u.uCine.value = cur.cine;
+      const conLente = cur.lenF > 0 && samples === 0 && bloomOn; if (conLente && !lente) ponLente(); else if (!conLente && lente) quitaLente(); if (lente) { const o = lente.o; o.f = cur.lenF; o.n = cur.lenN; o.s = cur.lenS; o.h = cur.lenH; }
       const sharp = cur.sharp > 0.5;
       if (sharp && !edges) buildEdges(); else if (!sharp && edges) dropEdges();
       u.uSharp.value = sharp ? 1 : 0;

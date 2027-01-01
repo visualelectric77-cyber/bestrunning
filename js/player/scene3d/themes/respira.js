@@ -155,7 +155,7 @@ export async function createTheme(ctx) {
       const kmh = f.visualSpeed > 0 ? Math.pow((f.visualSpeed * Math.pow(10, 0.85)) / 1.35, 1 / 1.85) : 0;
       con({ __LUCIA_KMH: kmh, __LUCIA_SHOTS: 0, __LUCIA_KEY: 1.25, __LUCIA_LOOK2: { rim: 0.9, fill: 0.30 } }, () => lu.update(f)); hideRest();
       if (bu.uStage) bu.uStage.value *= 0.2;
-      if (hum?.on) { hum.paso(kmh, f.qualityLevel ?? 2); if (!t10) { t10 = performance.now() + 10000; pon(lee() + 1); } else if (t10 > 0 && performance.now() > t10) { t10 = -1; pon(0); } }      // si la app se cierra de golpe antes de 10 s tres veces, hoy sale la robot
+      if (hum?.on) { hum.paso(kmh, f.qualityLevel ?? 2, f.totalElapsed); if (!t10) { t10 = performance.now() + 10000; pon(lee() + 1); } else if (t10 > 0 && performance.now() > t10) { t10 = -1; pon(0); } }      // si la app se cierra de golpe antes de 10 s tres veces, hoy sale la robot
 
       // por dónde va la respiración: la lleva Lucía, con sus pisadas (lucia2.js → brg)
       const b = lu._debug.brg, n = b.in + b.out, at = b.u * n, inh = at < b.in, of = inh ? b.in : b.out, ph = (inh ? at : at - b.in) / Math.max(1, of);

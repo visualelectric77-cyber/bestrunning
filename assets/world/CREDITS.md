@@ -76,16 +76,19 @@ Texturas y cielo: los de Neón, Costa y Bosque (CC0, ver arriba). El público y 
 - La nave (`nave-1/`): puente grúa, conductos, tuberías, lámparas, cables, chapa y hormigón de **Poly Haven**, CC0 — https://polyhaven.com.
   La construye y hornea `tools/lucia-lab/salas/hornear-nave.py`
 
-## Lucía humana · pantalla «Respirar» (`assets/world/lucia-humana-2/`)
+## Lucía humana · «Respirar» y «Nave con Lucía» (`assets/world/lucia-humana-3/`)
 
-Solo sale en `themes/respira.js`. Se hace en `tools/respira-lab/humana/` (rama del taller) y se junta con `empaqueta.mjs`; si cambia un
+Sale en `themes/respira.js` y `themes/nave-lucia.js`. Se hace en `tools/respira-lab/humana/` (rama del taller) y se junta con `empaqueta.mjs`; si cambia un
 archivo ya publicado, subir el número de la carpeta: la app los guarda sin conexión.
 
 - Cuerpo y manos (`lucia.bin`): **MHR, Momentum Human Rig v1.2.2, de Meta** — https://github.com/facebookresearch/MHR, **Apache License 2.0**
   (copia en `LICENSE-MHR.txt`). Modificado: forma, postura, malla y pesos pasados al esqueleto de Lucía.
-- Cabeza, zapatillas (`shoes05`) y base de la piel (`young_caucasian_female2`): **MakeHuman**, CC0.
+- Cabeza, pala de las zapatillas (`shoes05`, modificada) y base de la piel (`young_caucasian_female2`): **MakeHuman**, CC0.
 - Cara, piel, manos y ropa (`*.webp`): fotos de una mujer ficticia generadas con IA (ChatGPT), retocadas. No es una persona real.
 - El relieve de la cara y del cuerpo sale de esas fotos con **Marigold** (ETH Zúrich, Apache License 2.0), afinado a mano.
+- Suela, cordones y dibujo de las zapatillas, y los logos RITMUP de la ropa: propios.
+- La nave (`nave/`): chapa `worn_corrugated_iron` y hormigón `concrete_wall_007`, de **Poly Haven**, CC0 (https://polyhaven.com), con la luz de la sala horneada aparte
+  (`nave-hd.py`).
 - Pelo, tela, luz y movimiento del cuerpo: propios. La carrera es la de Lucía (Riglet et al., CC0).
 
 ## Costa nuevo · paseo a la hora dorada (`assets/world/paseo/`, beta en Perfil › Laboratorio)

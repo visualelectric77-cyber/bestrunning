@@ -161,7 +161,7 @@ uniform vec3 uZoneA, uNext;          // color del tramo y del que viene
 uniform float uFront, uFrontW;       // hasta dónde ha llegado el color nuevo (y de la sala; viene del fondo) y lo ancho del paso
 uniform float uBurst, uTick;         // estallido del cambio de tramo (1 → 0) y pulso de cada número de la cuenta atrás
 uniform float uDim;                  // 1 = sala encendida; < 1 = en reposo (antes de empezar y en pausa)
-uniform float uScroll, uBeltZ, uGate, uSpeedK, uBeat, uGateY, uHot, uChase;   // uHot: cuánto aprieta el tramo (0..1); uChase: ola de luz con la música
+uniform float uTub, uRodaje; uniform float uScroll, uBeltZ, uGate, uSpeedK, uBeat, uGateY, uHot, uChase;   // uHot: cuánto aprieta el tramo (0..1); uChase: ola de luz con la música
 uniform vec4 uBelt;                  // semiancho, y mínima, y máxima, –
 varying vec3 vP, vW, vN, vLit;
 varying float vMat;
@@ -195,6 +195,7 @@ float keyShadow(vec3 P) {
 vec3 zoneAt(float y) { return mix(uZoneA, uNext, smoothstep(uFront - uFrontW, uFront + uFrontW, y)); }
 void main() {
   int m = int(vMat + 0.5);
+  if (uRodaje > 0.5 && (m == 4 || m == 6) && abs(vP.x) > 0.50 && abs(vP.x) < 0.62 && vP.y > -0.899 && vP.y < -0.40 && vP.z > 0.86 && vP.z < 0.95) discard;      // como en un rodaje: fuera los pasamanos de los lados, que le cruzaban las piernas
   vec3 zc = zoneAt(vP.y);
   vec3 light = (vec3(vLit.r * 0.55) + zc * vLit.g) * 0.42 * (1.0 + 1.6 * uBurst) * uDim;
   vec3 N = normalize(vN);
@@ -232,7 +233,7 @@ void main() {
         float gx = exp(-d * d / (2.0 * sg * sg)) * min(1.0, uBladeK[i].y * 1.6 / sg);
         float gz = exp(-dz * dz / (2.0 * sg * sg * 9.0));
         float ch = fract(b.y * 0.045 + uChase) - 0.5;
-        refl += mix(zoneAt(b.y), vec3(1.0), 0.6 * uBurst) * (uBladeK[i].x * gx * gz) * (1.0 + uBeat * (0.16 + 0.5 * uHot) + 0.8 * uHot * exp(-ch * ch / 0.012) + 2.4 * uBurst + 0.5 * uTick);
+        refl += mix(zoneAt(b.y), vec3(1.0), 0.6 * uBurst) * (uBladeK[i].x * gx * gz) * uTub * (1.0 + uBeat * (0.16 + 0.5 * uHot) + 0.8 * uHot * exp(-ch * ch / 0.012) + 2.4 * uBurst + 0.5 * uTick);
       }
     }
     float F = 0.045 + 0.955 * fres;
@@ -297,7 +298,7 @@ void main() {
     // el frente del color nuevo brilla un poco más mientras pasa por cada luz; y en el cambio, todas al blanco un instante
     float edge = 1.0 - abs(smoothstep(uFront - uFrontW, uFront + uFrontW, vP.y) * 2.0 - 1.0);
     col += uNext * em * 0.9 * edge + mix(zc, vec3(1.0), 0.7) * em * 3.2 * uBurst;
-    col *= uDim;
+    col *= uDim * uTub;
     if (vP.z < 0.02 && abs(vP.x) > 0.9) {                // líneas del suelo: trazos que pasan a la velocidad de la cinta
       float d = fract((vP.y - uScroll * 1.0) / 1.88);
       col *= 0.35 + 2.2 * smoothstep(0.0, 0.08, d) * (1.0 - smoothstep(0.30, 0.42, d)) * uSpeedK;
@@ -407,7 +408,7 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV, na
     uKLit: { value: meta.kLit }, uKEnv: { value: meta.kEnv }, uTilt: { value: new THREE.Vector2(0, 1) }, uCamS: { value: new THREE.Vector3() },
     uBlade: { value: blades.slice(0, NBL) }, uBladeK: { value: bladeK.slice(0, NBL) },
     uFoot: { value: [new THREE.Vector4(0, 0, 1, 0), new THREE.Vector4(0, 0, 1, 0)] },
-    uScroll: { value: 0 }, uBeltZ: { value: bl.z }, uGate: { value: 0 }, uSpeedK: { value: 1 }, uBeat: { value: 0 }, uGateY: { value: -99 }, uHot: { value: 0 }, uChase: { value: 0 },
+    uTub: { value: 1 }, uRodaje: { value: 0 }, uScroll: { value: 0 }, uBeltZ: { value: bl.z }, uGate: { value: 0 }, uSpeedK: { value: 1 }, uBeat: { value: 0 }, uGateY: { value: -99 }, uHot: { value: 0 }, uChase: { value: 0 },
     uZoneA: { value: new THREE.Color(1, 1, 1) }, uNext: { value: new THREE.Color(1, 1, 1) }, uFront: { value: 99 }, uFrontW: { value: 3 }, uBurst: { value: 0 }, uTick: { value: 0 }, uDim: { value: 1 },
     uBelt: { value: new THREE.Vector4(bl.w / 2, bl.yc - bl.l / 2, bl.yc + bl.l / 2, 0) },
     uSegA: { value: Array.from({ length: NSEG }, () => new THREE.Vector3(0, -99, 9)) }, uSegB: { value: Array.from({ length: NSEG }, () => new THREE.Vector3(0, -99, 9)) },
@@ -803,11 +804,11 @@ export async function createRoom(ctx, { base, stage, envU, zone, BELT_Z, ENV, na
         const solOn = (envU.uSun?.value || 0) > 0.001, st = Math.min(1, Math.max(0, globalThis.__LUCIA_STAGE ?? 1)), hp = Math.max(hot, party), rm = f.reducedMotion;
         if (!rm && s.burst > MH.was + 0.25) { MH.kick = 1; MH.ph = 0.5; } MH.was = s.burst;      // el golpe: salen cruzados y se abren de un tirón
         MH.kick = Math.max(0, MH.kick - f.dt / 2.6);
-        const want = solOn && lite === 0 ? Math.max(Math.min(1, Math.max(0, (hp - 0.42) / 0.33)), Math.min(1, MH.kick * 2.2)) : 0;
+        const want = s.luz ? (solOn && lite === 0 ? Math.max(s.luz.haces, s.luz.ap ? 0 : Math.min(1, MH.kick * 2.2)) : 0) : solOn && lite === 0 ? Math.max(Math.min(1, Math.max(0, (hp - 0.42) / 0.33)), Math.min(1, MH.kick * 2.2)) : 0;
         MH.k += (want - MH.k) * (1 - Math.exp(-f.dt * (want > MH.k ? 9 : 2.2)));
         const bps = Math.max(90, Math.min(190, f.bpm || 120)) / 60;
         if (!rm) MH.ph = (MH.ph + f.dt * bps / (hp > 0.9 ? 4 : 8) * (1 + 2.2 * MH.kick * MH.kick)) % 1;
-        const c = Math.cos(MH.ph * 6.2832), sn = Math.sin(MH.ph * 6.2832), kk = MH.k * st * (globalThis.__LUCIA_MHK ?? 0.55) * (1 + (rm ? 0 : 0.22 * U.uBeat.value + 0.6 * (s.tick || 0)));      // … y laten con cada golpe de corazón del final
+        if (s.luz) { U.uTub.value = s.luz.tubV; U.uRodaje.value = 1; } const c = Math.cos(MH.ph * 6.2832), sn = Math.sin(MH.ph * 6.2832), kk = (s.luz ? 2.7 : 1) * MH.k * st * (globalThis.__LUCIA_MHK ?? 0.55) * (1 + (rm ? 0 : 0.22 * U.uBeat.value + 0.6 * (s.tick || 0)));      // … y laten con cada golpe de corazón del final
         for (const m of [MH.a, MH.b]) { m.tg.set(m.sx * 1.2 * c, 3.7 + 0.9 * sn * m.sx + 0.5 * Math.sin(MH.ph * 12.5664), 0); m.aim(kk);
           m.head.visible = m.yoke.visible = solOn; }
         MH.x.forEach((m, i) => { const q = MH.ph * 6.2832 + (i >> 1) * 1.7, o = i >> 1; m.tg.set(m.A.x * 0.25 + m.sx * 1.9 * Math.cos(q), m.A.y - 2.2 + 1.8 * Math.sin(q * (o ? 1 : 2)), 0); m.aim(kk * (o ? 0.75 : 0.9)); m.head.visible = m.yoke.visible = solOn; });      // las cuatro del fondo de la nave

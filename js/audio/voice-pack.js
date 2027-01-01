@@ -155,6 +155,17 @@ const GROUPS = {
   intro_halloween: ['Es noche de Halloween. Hoy se corre en la oscuridad, y sin mirar atrás.'],
   halloween: ['¡Corre, que te alcanzan!', 'Algo se mueve en la niebla. ¡Acelera!', 'No mires atrás. ¡Sigue corriendo!', 'Las calabazas te observan. ¡Vamos!'],
   halloweenfinish: ['¡Has sobrevivido a la noche de Halloween! Gran trabajo.'],
+  // «Nave con Lucía»: las frases de Lucía corriendo su clase, que también se cansa. Solo suenan en ese mundo (coach.js → naveCues)
+  navefuerte: ['Aprieta conmigo. Ahora.', 'Esto quema… y es justo lo que buscamos.', 'Brazos rápidos, las piernas los siguen.', 'Aguanta ahí… ahí… ¡eso es!', 'Hombros abajo. La fuerza, a las piernas.', '¿Ya? Yo todavía tengo una más.'],
+  naveveinte: ['Veinte segundos. No sueltes.'],
+  naveultimo: ['¡Último! ¡Déjalo todo en la cinta!'],
+  navecansada: ['Uf… esa ha dolido.', 'Dame un segundo… vale. Seguimos.', 'A mí también me pesan las piernas. Es normal a estas alturas.', 'Estoy empapada. Buena señal.'],
+  navesuave: ['Suelta los hombros, sacude las manos.', 'Trota suave. Esto también es entrenar.'],
+  navepulso: ['Mira cómo baja el pulso. Eso es estar en forma.'],
+  navediez: ['Hace diez minutos esto te parecía imposible.'],
+  navemotiva: ['Nadie te regala este minuto. Es tuyo.', 'Hoy has venido. Eso ya lo hacen pocos.', 'Uno más y cambia la película.', 'Olvida el final. Ahora, solo este bloque.', 'Si quieres aflojar, cuenta diez pasos más.'],
+  navemitad: ['Mitad hecha. La buena es la segunda.'],
+  navefin: ['Ya está… ¡ya está! Qué pedazo de clase.', 'Mírate. Lo has dado todo… y has podido.'],
   // Final y estados
   finish: ['¡Entrenamiento completado! Enhorabuena, gran trabajo.', '¡Terminado! Hoy has sumado un poquito más.', '¡Lo has conseguido! Estira un poco y bebe agua.'],
   // final de una sesión que NO se completó (terminada antes o con tramos saltados): nunca «completado»

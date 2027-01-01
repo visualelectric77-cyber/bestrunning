@@ -2,8 +2,8 @@
 // VERSION, BUILD y ASSETS los reescribe tools/precache.mjs. El audio nunca va en el precache: música (br-music) y
 // packs de voz (br-audio) se guardan al usarlos o con «Descargar música para usar sin conexión», y se sirven con
 // soporte de rangos (206), que es lo que pide <audio> en Safari.
-const VERSION = '1.64.0';
-const BUILD = 'c5644b2353';
+const VERSION = '1.65.0';
+const BUILD = 'db20ee70d4';
 const SHELL_CACHE = `br-shell-${VERSION}-${BUILD}`;
 const AUDIO_CACHE = 'br-audio';
 const MUSIC_CACHE = 'br-music';
@@ -71,6 +71,7 @@ const ASSETS = /*ASSETS:START*/[
   './js/player/scene-pick.js',
   './js/player/scene3d.js',
   './js/player/scene3d/audio.js',
+  './js/player/scene3d/cine-lente.js',
   './js/player/scene3d/director.js',
   './js/player/scene3d/ghosttrace.js',
   './js/player/scene3d/layout.js',
@@ -143,8 +144,12 @@ const ASSETS = /*ASSETS:START*/[
   './js/player/scene3d/themes/lucia/room.js',
   './js/player/scene3d/themes/lucia2.js',
   './js/player/scene3d/themes/lucia2/body.js',
+  './js/player/scene3d/themes/lucia2/cine.js',
+  './js/player/scene3d/themes/lucia2/luces.js',
+  './js/player/scene3d/themes/lucia2/nave-hd.js',
   './js/player/scene3d/themes/lucia2/nave.js',
   './js/player/scene3d/themes/lucia2/room.js',
+  './js/player/scene3d/themes/nave-lucia.js',
   './js/player/scene3d/themes/neon.js',
   './js/player/scene3d/themes/nieve.js',
   './js/player/scene3d/themes/paseo.js',
@@ -298,6 +303,8 @@ const ASSETS = /*ASSETS:START*/[
   './assets/scenes/halloween.jpg',
   './assets/scenes/lucia-poster.jpg',
   './assets/scenes/lucia.jpg',
+  './assets/scenes/nave-lucia-poster.jpg',
+  './assets/scenes/nave-lucia.jpg',
   './assets/scenes/neon-poster.jpg',
   './assets/scenes/neon.jpg',
   './assets/scenes/nieve-poster.jpg',

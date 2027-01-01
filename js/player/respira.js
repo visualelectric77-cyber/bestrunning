@@ -136,12 +136,25 @@ const TPL = `
   </div>
   <div class="rs-map"><div data-k="map"></div><u></u><b data-k="rest"></b></div>`;
 
-export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {} } = {}) {
+/** En «Nave con Lucía» (mini): lo que queda del tramo y de la clase; en una AMRAP, lo que queda de la parte y la ronda. */
+export function miniCells(m) {
+  if (m.amrap || m.result) return respiraCells(m);
+  return [[clock(m.left), 'quedan'], [clock(m.total - m.at), 'clase'], ['', '']];
+}
+
+/** mini = el marcador en limpio de «Nave con Lucía»: velocidad, pulso con su rango, lo que queda la cinta de la clase y
+ *  la guía de respirar en un círculo pequeño. Arriba ocupa el 24 % y abajo el 19 %: lo demás es para ella. */
+// la guía de respirar, en pequeño (mini): un círculo que crece al coger aire y encoge al soltarlo, la palabra dentro y, en el borde, un
+// trazo por pisada que se va encendiendo. Mismos colores que el anillo grande
+const AIR = `<div class="rs-air"><svg viewBox="0 0 124 124" aria-hidden="true"><circle class="rs-air__d" data-k="airD" cx="62" cy="62" r="53"/><g data-k="airS"></g></svg><b data-k="airW"></b></div>`;
+const arcs = (n, gap = 0.16) => Array.from({ length: n }, (_, i) => { const a0 = -Math.PI / 2 + (i / n) * 2 * Math.PI + gap / 2, a1 = -Math.PI / 2 + ((i + 1) / n) * 2 * Math.PI - gap / 2, p = (a) => `${(62 + 59 * Math.cos(a)).toFixed(1)} ${(62 + 59 * Math.sin(a)).toFixed(1)}`; return `<path d="M${p(a0)}A59 59 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${p(a1)}"/>`; }).join('');
+
+export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {}, mini = false } = {}) {
   const doc = root.ownerDocument, win = doc.defaultView;
   const wrap = doc.createElement('div');
-  wrap.className = 'rs';
+  wrap.className = mini ? 'rs is-mini' : 'rs';
   wrap.setAttribute('aria-hidden', 'true');   // lo mismo está, con sus etiquetas, en el marcador de siempre
-  wrap.innerHTML = `<div class="rs-in">${TPL}</div>`;
+  wrap.innerHTML = `<div class="rs-in">${TPL}${mini ? AIR : ''}</div>`;
   root.append(wrap);
   const box = wrap.firstElementChild, el = {};
   for (const n of box.querySelectorAll('[data-k]')) el[n.dataset.k] = n;
@@ -161,10 +174,10 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     const land = w > h, W = land ? 956 : 440, H = land ? 440 : 956, k = Math.min(w / W, h / H), x0 = (w - W * k) / 2, y0 = (h - H * k) / 2;
     box.classList.toggle('is-land', land);
     box.style.transform = `translate(${x0.toFixed(2)}px, ${y0.toFixed(2)}px) scale(${k.toFixed(4)})`;
-    const [cx, cy, r] = land ? [478, 168, 140] : [220, 432, 166];
-    nowX = land ? 250 : 110; W0 = W; tapeH = land ? 92 : 118; css('--nx', `${nowX}px`);
+    const [cx, cy, r] = mini ? (land ? [832, 376, 70] : [88, 324, 74]) : land ? [478, 168, 140] : [220, 432, 166];
+    nowX = mini ? 0 : land ? 250 : 110; W0 = mini ? (land ? 256 : 388) : W; tapeH = land ? 92 : 118; css('--nx', `${nowX}px`);
     // los botones (cerrar, − y +) son de la pantalla, no de este lienzo: aquí se les dice dónde
-    const at = land ? { x: [626, 278], m: [96, 268], p: [174, 268] } : { x: [46, 546], m: [59, 634], p: [381, 634] };
+    const at = mini ? (land ? { x: [626, 278], m: [96, 218], p: [178, 218] } : { x: [46, 546], m: [60, 716], p: [380, 716] }) : land ? { x: [626, 278], m: [96, 268], p: [174, 268] } : { x: [46, 546], m: [59, 634], p: [381, 634] };
     for (const n in at) { root.style.setProperty(`--rs-${n}x`, `${(x0 + at[n][0] * k).toFixed(1)}px`); root.style.setProperty(`--rs-${n}y`, `${(y0 + at[n][1] * k).toFixed(1)}px`); }
     root.style.setProperty('--rs-k', k.toFixed(4));
     ring = { x: x0 + cx * k, y: y0 + cy * k, r: r * k };
@@ -178,6 +191,7 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     disp = disp == null || Math.abs(to - disp) > 90 ? to : disp + (to - disp) * (1 - Math.exp(-dt * 7));
     const x = tape.frame(disp, m.index, nowX, W0);
     css('--done', `${(clamp(disp / Math.max(1, m.total), 0, 1) * 100).toFixed(2)}%`);
+    if (mini) return;
     text('rest', clock(m.total - m.at));
     if (m.pulseDirty) {
       m.pulseDirty = false;
@@ -213,7 +227,7 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
       if (last[`zc${i}`] !== m.zones[i].color) { last[`zc${i}`] = m.zones[i].color; n.style.setProperty('--k', m.zones[i].color); }
       cls(n, `zy${i}`, 'is-you', !mute && i + 1 === m.zone);
     });
-    respiraCells(m).forEach(([v, u], i) => { text(`c${i}`, v); text(`c${i}U`, u); });
+    (mini ? miniCells(m) : respiraCells(m)).forEach(([v, u], i) => { text(`c${i}`, v); text(`c${i}U`, u); });
     const soon = !!m.next && m.left <= SOON_SEC && m.running && !m.result;
     cls(box, 'soon', 'is-soon', soon);
     if (m.next) { text('next', coma(m.next.speed)); css('--nc', m.next.color); attr(el.arrow, 'dir', 'data-up', m.next.speed >= m.speed ? '1' : '0'); }
@@ -227,6 +241,28 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     const dt = lastNow ? clamp((now - lastNow) / 1000, 0, 0.25) : 0;
     lastNow = now;
     layout();
+    if (mini) airUi(); else breathUi(dt);
+    if (m.hr) { beat = (beat + dt * m.hr / 60) % 1; el.heart.style.transform = `scale(${(1 + 0.14 * Math.exp(-beat * 6)).toFixed(3)})`; }
+    if (m.dirty) { m.dirty = false; paint(); }
+    if (!mini) tip(dt);
+    paintTape(dt);
+  }
+
+  /** Lo mismo que el anillo grande, en el círculo pequeño. */
+  function airUi() {
+    const b = breathBeat.live, go = m.running && !!b && b.w > 0.3;
+    cls(box, 'air', 'is-air', go);
+    if (!go) return;
+    const cue = (1 - b.f) * b.of * (b.per || 2) / (b.n || 6) < CUE, inh = cue ? !b.inh : b.inh, n = cue ? b.n - b.of : b.of, on1 = cue ? 0 : b.step + 1;
+    text('airW', inh ? 'Coge' : 'Suelta');
+    attr(box, 'phase', 'data-phase', inh ? 'in' : 'out');
+    if (last.airN !== n) { last.airN = n; last.airOn = -1; el.airS.innerHTML = arcs(n); }
+    if (last.airOn !== on1) { last.airOn = on1; [...el.airS.children].forEach((p, i) => p.classList.toggle('on', i < on1)); }
+    const k = (0.56 + 0.44 * clamp(b.lung, 0, 1)).toFixed(3); if (last.airK !== k) { last.airK = k; el.airD.setAttribute('transform', `translate(62 62) scale(${k}) translate(-62 -62)`); }
+  }
+
+  /** Lo de la respiración: qué toca y un punto por pisada. */
+  function breathUi(dt) {
     const b = breathBeat.live, go = m.running && b && b.w > 0.3;
     learnTick(dt);
     const mine = learn === 1 && m.running, cue = go && (1 - b.f) * b.of * (b.per || 2) / (b.n || 6) < CUE, inh = go && (cue ? !b.inh : b.inh);
@@ -235,10 +271,6 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     // un punto por pisada, como los cortes del anillo; midiendo tu ritmo, uno por toque
     const n = mine ? BREATH_TAPS : go ? (cue ? b.n - b.of : b.of) : 0, on1 = mine ? taps.length : go && !cue ? b.step + 1 : 0, pk = `${n}:${on1}`;
     if (last.pips !== pk) { last.pips = pk; el.pips.innerHTML = Array.from({ length: n }, (_, i) => `<i${i < on1 ? ' class="on"' : ''}></i>`).join(''); }
-    if (m.hr) { beat = (beat + dt * m.hr / 60) % 1; el.heart.style.transform = `scale(${(1 + 0.14 * Math.exp(-beat * 6)).toFixed(3)})`; }
-    if (m.dirty) { m.dirty = false; paint(); }
-    tip(dt);
-    paintTape(dt);
   }
 
   /**
@@ -280,7 +312,7 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
       if (learn === 1 && !r.per) learnLeft = Math.max(learnLeft, LEARN_GAP);
       if (r.per) { learn = 2; doneLeft = DONE_SEC; taps = []; }
       if (learn !== 1 && !(doneLeft > 0)) cls(box, 'tip', 'is-tip', false);
-      try { el.word.animate([{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'cubic-bezier(.2, .8, .2, 1)' }); } catch { /* sin animación */ }
+      try { (mini ? el.airW : el.word).animate([{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'cubic-bezier(.2, .8, .2, 1)' }); } catch { /* sin animación */ }
       return r.per;
     },
     /** El pulso de antes (clase retomada): la línea no empieza de cero. list: [[segundo de clase, ppm]] */

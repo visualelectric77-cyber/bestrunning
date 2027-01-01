@@ -43,6 +43,35 @@ function remateSpan(workout, segs, starts) {
   const b = hard.length ? hard[hard.length - 1] : ks[ks.length - 1];
   return { id, a, b, T: starts[a], end: starts[b] + segs[b].sec };
 }
+/* «Nave con Lucía» (opts.nave): las frases que grabó para su clase, que corre y se cansa contigo. Ocupan el sitio de la
+   motivación y de parte de los consejos; cada una suena una vez como mucho, entre dos hay 60 s o más y nunca pisan un aviso
+   de velocidad. → [{ id | ids, k (tramo), pref, lo, hi }] por orden de importancia */
+const naveHard = (s) => s.zone === 'fast' || s.zone === 'sprint';
+function naveVeinte(segs, starts, total) {
+  const last = segs.reduce((m, s, k) => (naveHard(s) ? k : m), -1);
+  return segs.findIndex((s, k) => k > 0 && k < last && naveHard(s) && s.sec >= 45 && starts[k] > total * 0.35);
+}
+function naveCues(segs, starts, total, lead, rng) {
+  const out = [], HARD_ = naveHard, soft = (s) => s.zone === 'jog' || s.zone === 'walk';
+  const mix = (g, n) => { const a = Array.from({ length: n }, (_, i) => `${g}_${i + 1}`); for (let i = n - 1; i > 0; i--) { const j = rng.int(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const main = segs.findIndex(HARD_), last = segs.reduce((m, s, k) => (HARD_(s) ? k : m), -1);
+  const fuerte = mix('navefuerte', 6), cansada = ['navecansada_1', 'navecansada_2', 'navecansada_4', 'navecansada_3'], suave = mix('navesuave', 2), motiva = mix('navemotiva', 5), luego = ['navemotiva_3', ...motiva], antes = motiva.filter((x) => x !== 'navemotiva_3');      // «uno más y cambia la película», solo en la segunda mitad
+  const at = (k, a, b, ids, w) => { const s = segs[k], lo = starts[k] + a, hi = starts[k] + s.sec - b; if (hi >= lo) out.push({ ids, k, pref: Math.min(hi, Math.max(lo, starts[k] + s.sec * w)), lo, hi }); };
+  if (main < 1) {      // clase suave de principio a fin
+    segs.forEach((s, k) => { if (k > 0 && s.sec >= 75 && (s.zone === 'run' || soft(s))) at(k, 20, lead + 5, soft(s) && k % 3 === 2 ? ['navesuave_2', ...antes] : antes, 0.5); });
+    return out;
+  }
+  // los últimos 20 s de un tramo fuerte largo, hacia la mitad de la clase (una vez)
+  const v = naveVeinte(segs, starts, total);
+  if (v > 0) { const e = starts[v] + segs[v].sec; out.push({ ids: ['naveveinte_1'], k: v, pref: e - 20, lo: e - 20.5, hi: e - 19 }); }
+  segs.forEach((s, k) => { if (k !== last && HARD_(s) && s.sec >= 40) at(k, 8, lead + 4, fuerte, 0.3); });
+  const d = segs.findIndex((s, k) => k > main && starts[k] >= Math.max(840, starts[main] + 600) && (s.zone === 'run' || soft(s)) && s.sec >= 60);
+  if (d > 0) at(d, 20, lead + 5, ['navediez_1'], 0.76);
+  // tras lo fuerte, aire: al principio suelta los hombros; de la mitad en adelante, le pesa
+  segs.forEach((s, k) => { if (k > main && soft(s) && HARD_(segs[k - 1]) && s.sec >= 30) at(k, 8, lead + 5, starts[k] < total * 0.4 ? suave : cansada, 0.2); });
+  segs.forEach((s, k) => { if (k >= main - 1 && k < last && (s.zone === 'run' || (soft(s) && s.sec >= 90))) at(k, 20, lead + 5, starts[k] > total * 0.5 ? luego : antes, 0.62); });
+  return out;
+}
 const remateText = (id) => PACK_CLIPS.get(id)?.text || '';
 const TIP_GROUPS = new Set(['form', 'breath', 'mind', 'hard', 'good', 'recover', 'music']);
 const TIP_MAX_USES = 2;       // con pocas variantes grabadas, mejor callar que repetir el mismo consejo
@@ -672,7 +701,7 @@ function repClip(rep, avail) {
  * tramo que el pack no puede decir (velocidad fuera de 6,0–15,5, inclinación, clips que faltan).
  */
 function buildPackSchedule(workout, opts, base, avail) {
-  const { chattiness = 'normal', announceLead = 10, seed = 1, beeps = true, pack = null, watch = false, music = false } = opts || {};
+  const { chattiness = 'normal', announceLead = 10, seed = 1, beeps = true, pack = null, watch = false, music = false, nave = false } = opts || {};
   const segs = cleanSegments(workout);
   const mode = MODES.includes(chattiness) ? chattiness : 'normal';
   const chatty = mode !== 'minimal';
@@ -862,7 +891,7 @@ function buildPackSchedule(workout, opts, base, avail) {
   const introCue = intro ? emit({ at: 0, kind: 'intro', priority: 3, segIndex: first.idx, ...intro }) : null;
   changeDur.set(0, introCue?.dur || 0);
   picker.setAt(total);
-  const fin = cc('finish');
+  const fin = nave && has('navefin_1') && has('navefin_2') ? [`navefin_${rng.int(1, 2)}`] : cc('finish');
   if (fin) emit({ at: total, kind: 'finish', priority: 3, segIndex: segs[segs.length - 1].idx, clips: fin });
 
   if (chatty) {
@@ -884,8 +913,9 @@ function buildPackSchedule(workout, opts, base, avail) {
     const lastIdx = segs.length - 1;
 
     /* Últimos 10 s (sprints) y últimos 30 s (intensos ≥ 60 s) */
+    const veinte = nave && has('naveveinte_1') ? naveVeinte(segs, starts, total) : -1;      // ese tramo ya avisa a los 20 s
     segs.forEach((s, k) => {
-      if (k === lastIdx) return;
+      if (k === lastIdx || k === veinte) return;
       if (s.zone === 'sprint' && s.sec >= 30) {
         place('last10', 2, segEnd(k) - 10, segEnd(k) - 10.5, segEnd(k) - 9, simple('last10'), s.idx);
       }
@@ -913,12 +943,18 @@ function buildPackSchedule(workout, opts, base, avail) {
       const T = starts[lb];
       const pref = T + (changeDur.get(lb) || 4) + 1;
       const hi = T + Math.max(0, Math.min(30, segs[lb].sec - lead - 6));
-      place('lastBlock', 2, pref, pref, Math.max(pref, hi), simple('lastBlock'), segs[lb].idx);
+      if (!nave || !has('naveultimo_1')) place('lastBlock', 2, pref, pref, Math.max(pref, hi), simple('lastBlock'), segs[lb].idx);
+    }
+    // en la nave, el último tramo fuerte lo canta ella: «¡Último! ¡Déjalo todo en la cinta!»
+    if (nave && !isTest && has('naveultimo_1')) {
+      let k = segs.length - 1; while (k > 0 && !HARD.has(segs[k].zone)) k--;
+      const p0 = starts[k] + (changeDur.get(k) || 4) + 1.5;
+      if (k > 0) place('nave', 2, p0, p0, Math.max(p0, segEnd(k) - lead - 5), () => ['naveultimo_1'], segs[k].idx);
     }
 
     /* Mitad del entrenamiento */
     if (!isTest && total >= 600 && !segs.some((s) => s.race)) {
-      place('halfWorkout', 2, total / 2, total / 2 - 30, total / 2 + 30, simple('halfWorkout'), segs[segAt(total / 2)].idx);
+      place('halfWorkout', 2, total / 2, total / 2 - 30, total / 2 + 30, nave && has('navemitad_1') ? () => ['navemitad_1'] : simple('halfWorkout'), segs[segAt(total / 2)].idx);
     }
 
     /* Test: cómo terminar, tras el primer escalón */
@@ -953,8 +989,20 @@ function buildPackSchedule(workout, opts, base, avail) {
       if (hi > pref) place('warmup', 1, pref, pref, hi, () => cc('tip', { topic: 'breath' }) || cc('tip', { topic: 'form' }), first.idx);
     }
 
+    /* «Nave con Lucía»: sus frases, antes que los consejos de siempre (que rellenan lo que quede) */
+    const inNave = nave && !isTest && has('navefuerte_1');
+    if (inNave) {
+      const said = new Set(), t0 = [];
+      for (const q of naveCues(segs, starts, total, lead, rng)) {
+        const id = q.ids.find((x) => !said.has(x) && has(x));
+        if (!id || t0.some((t) => Math.abs(t - q.pref) < 60)) continue;
+        const c = place('nave', 2, q.pref, q.lo, q.hi, () => [id], segs[q.k].idx, { space: 9 });
+        if (c) { said.add(id); t0.push(c.at); }
+      }
+    }
+
     /* Motivación en tramos duros (coach) */
-    if (mode === 'coach') {
+    if (mode === 'coach' && !inNave) {
       segs.forEach((s, k) => {
         if (!HARD.has(s.zone) || s.sec < 45 || k === 0) return;
         const mid = starts[k] + s.sec * 0.5;
@@ -1039,6 +1087,8 @@ function normalizeSettings(s = {}) {
       : s.music && typeof s.music === 'object' ? s.music.enabled !== false && (s.music.mode || 'app') === 'app' : null,
     onCue: typeof s.onCue === 'function' ? s.onCue : null,
     // Voz del sistema como respaldo de los clips: sí en Safari, nunca en la app nativa (ver la cabecera)
+    nave: s.nave === true,                                                     // frases de «Nave con Lucía»
+    overHigh: typeof s.overHigh === 'function' ? s.overHigh : null,            // ¿vas por encima de tu rango de pulso ahora mismo?
     systemVoice: typeof s.systemVoice === 'boolean' ? s.systemVoice : !inNativeApp(),
   };
 }
@@ -1079,7 +1129,7 @@ const PACK_SAY = {
 /** Avisos sueltos de `say('hrNote', { cue })`: clip fijo, o grupo con variantes si acaba en «_». */
 const NOTE_CLIPS = {
   day: 'hrday_1', rec: 'hrrec_1', nextdown: 'hrnextdown_1', nextdownday: 'hrnextdown_2', nextup: 'hrnextup_1',
-  lost: 'hrlost_1', raceok: 'raceok_', watchok: 'wok_1',
+  lost: 'hrlost_1', raceok: 'raceok_', watchok: 'wok_1', navepulso: 'navepulso_1',
 };
 /** Voz del desvío del reloj: mínimo 4 min entre dos y 4 por hora (vale para toda la página, aunque el coach se rehaga). */
 const DRIFT_GAP_MS = 240000;
@@ -1151,7 +1201,7 @@ export function createCoach(workout, settings = {}) {
     avail = pk ? packAvailability(pk) : null;
     return buildCueSchedule(workout, {
       chattiness: cfg.chattiness, announceLead: cfg.announceLead, name: cfg.name, seed, beeps: true,
-      pack: avail ? pk : null, watch, music: cfg.music === true, category: workout?.category,
+      pack: avail ? pk : null, watch, music: cfg.music === true, nave: cfg.nave, category: workout?.category,
     });
   };
   let cues = build();
@@ -1366,6 +1416,7 @@ export function createCoach(workout, settings = {}) {
       due.forEach((c, k) => { if (c.kind === 'change') lastChange = k; });
       due.forEach((c, k) => {
         if (!fresh(c, t - c.at, k === lastChange, curIdx)) return;
+        if (c.clips?.[0] === 'navemotiva_5' && cfg.overHigh?.()) return;      // «cuenta diez pasos más», nunca con el pulso alto
         if (c.kind === 'finish') finishSaid = true;
         enqueue({ kind: c.kind, priority: c.priority, text: c.text, clips: c.clips, voice: c.voice, beep: c.beep, segIndex: c.segIndex });
       });
@@ -1587,7 +1638,7 @@ export function createCoach(workout, settings = {}) {
         speakIdx = cues.length;
         // «¡Entrenamiento completado!» solo si de verdad se completó (el reproductor pasa `completed`)
         if (v.completed === false) return go(packItem('finish', pc('finishPartial'), 3, { preempt: true }));
-        return go(packItem('finish', pc('finish'), 3, { preempt: true }));
+        return go(packItem('finish', (cfg.nave && cues.find((c) => c.kind === 'finish')?.clips) || pc('finish'), 3, { preempt: true }));
       case 'testEnd':
         flushQueue();
         return go(packItem('testEnd', pc('testEnd'), 3, { preempt: true }));

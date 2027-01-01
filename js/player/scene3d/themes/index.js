@@ -14,6 +14,7 @@
 export const THEMES = [
   { id: 'vision', name: 'Modo visión', description: 'Tu clase como una escalera de luz: cada tramo es un escalón a su velocidad, con su meta al final.', loader: () => import('./vision.js') },
   { id: 'lucia', name: 'Lucía', description: 'Tu coach, una robot, corre contigo de frente en su cinta de luz: lleva tu pulso en el pecho, su zancada es tu velocidad y te habla.', loader: () => import('./lucia.js') },
+  { id: 'nave-lucia', name: 'Nave con Lucía', description: 'Lucía corre la clase contigo en una nave de noche, rodada como una película: planos de cine, luces de discoteca que siguen la música y tu tramo, y se cansa cuando te cansas tú.', loader: () => import('./nave-lucia.js') },
   { id: 'costa', name: 'Costa', description: 'Paseo marítimo al amanecer: el mar a tu lado, losas mojadas y farolas aún encendidas.', loader: () => import('./costa.js') },
   { id: 'neon', name: 'Neón', description: 'Avenida mojada entre rascacielos, rótulos de neón y la ciudad reflejada en el asfalto.', loader: () => import('./neon.js') },
   { id: 'desierto', name: 'Desierto', description: 'Una carretera recta bajo la Vía Láctea, con los captafaros del color de tu tramo.', loader: () => import('./desierto.js') },

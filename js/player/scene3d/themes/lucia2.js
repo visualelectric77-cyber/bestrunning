@@ -343,6 +343,7 @@ export async function createTheme(ctx) {
     }
   } catch (e) { console.warn('lucia: estelas', e?.message || e); }
   const trP = new THREE.Vector3(), trD = new THREE.Vector3(), trC = new THREE.Vector3(), trS = new THREE.Vector3();
+  let hum = null, fuera = false;      // la Lucía humana, si va puesta · el mundo ya se ha cerrado
   function updateTrails(k, vms, dt) {
     trU.uK.value = k;
     for (const t of trails) {
@@ -464,7 +465,10 @@ export async function createTheme(ctx) {
   // limpio en un golpe de la música (nunca en la cuenta atrás): perfil cuando la coach corrige la postura, piernas y pies
   // de vez en cuando en los tramos largos, y tres cuartos al empezar un tramo (el corte lo tapa el estallido del cambio;
   // en los sprints, no).
+  const CINE = (ctx.humana || globalThis.__LUCIA_HUMANA_NAVE) && !globalThis.__SIN_CINE && NAVE ? (await import('./lucia2/cine.js')).crear({ THREE, segs: ctx.segments || ctx.workout?.segments || [], retrato: () => portrait, sala: { x: 3.72, z: 7.7 }, punto: (q, o) => { if (q === 'logo') return o.set(0, 1.10, 1.02); const b = body.bones[body.byName[q === 'pie' ? 'foot_l' : q === 'mano' ? (ctx.camera.position.x < 0 ? 'hand_r' : 'hand_l') : 'Head']]; if (!b) return null; o.setFromMatrixPosition(b.matrixWorld); if (q === 'cara') { o.y += 0.06; const c = ctx.camera.position, k = 0.095 / Math.max(0.3, c.distanceTo(o)); o.set(o.x + (c.x - o.x) * k, o.y, o.z + (c.z - o.z) * k); } return o; } }) : null;
+  const MESA = (ctx.humana || globalThis.__LUCIA_HUMANA_NAVE) && !globalThis.__SIN_MESA && NAVE ? (await import('./lucia2/luces.js')).crear(ctx.segments || ctx.workout?.segments || []) : null, CONF = MESA ? (await import('./lucia2/luces.js')).confeti(ctx, root, envU.uZone) : null;
   const SHOTS = {
+    ...(CINE ? CINE.planos : {}),
     // (encuadres medidos CON el marcador de la app puesto: arriba ocupa el 28 % en un iPhone y abajo el 14 %; la cara nunca
     //  queda debajo)
     perfil: { p: [3.7, 1.1, 1.0], l: [0, 1.17, -0.15], fov: 46 },       // cuerpo entero de perfil, con una hoja de luz detrás; sin la barra de la cinta
@@ -500,6 +504,16 @@ export async function createTheme(ctx) {
     haz: { anim(u, o) { const th = (globalThis.__LUCIA_HAZS ?? -1) * (1.02 - 0.30 * u), R = 2.7 - 0.25 * u; o.p.set(Math.sin(th) * R, 0.30 + 0.12 * u, Math.cos(th) * R); o.l.set(0, 2.05 + 0.10 * u, 0); o.fov = 58; o.sk = 0; } },   // desde el suelo, mirando arriba: ella y la columna de luz entera hasta la lámpara (siempre por el lado sin la luminaria grande del techo, que desde abajo lo quemaba todo)
     barrido: { anim(u, o) { camK([0.95, 3.5, 1.05, 1.44, 44], [-0.95, 3.5, 1.25, 1.46, 44], u, o); } },   // v45 · barrido: la cámara cruza por delante de ella de lado a lado a la altura del pecho; la sala y los haces pasan volando detrás
     vertigo: { anim(u, o) { const e = u * u * (3 - 2 * u), R = 9.6 - 6.9 * e; o.p.set(0.0, 1.42, R); o.l.set(0, 1.46, 0); o.fov = 2 * Math.atan(1.22 / R) * 57.2958; o.sk = 0; } },   // travelling compensado: ella no cambia de tamaño y la sala se abre detrás
+    // HABLANDO (solo la humana): entera dentro del hueco que deja el marcador (arriba 28 %, abajo 14 %), cada vez desde un sitio
+    vozFrente: { anim(u, o) { hab([0.30, 1.50], [0.16, 1.42], u, o); } },
+    vozTres: { anim(u, o) { hab([0.82, 1.15], [0.62, 1.25], u, o); } },
+    vozBaja: { anim(u, o) { hab([0.90, 0.40], [1.06, 0.52], u, o, 4.3); } },
+    vozAlta: { anim(u, o) { hab([0.42, 2.70], [0.60, 2.40], u, o); } },
+    vozLado: { anim(u, o) { hab([1.30, 1.05], [1.12, 1.15], u, o, 3.75); } },
+    // PRIMEROS PLANOS (solo la humana, y nunca hablando): la cara, el pelo y el perfil con la luz del foco
+    cara: { anim(u, o) { camP([0.62, 1.66, 1.75], [0.34, 1.70, 1.70], [0, portrait ? 1.72 : 1.66, 0], portrait ? 27 : 20, u, o); } },
+    perfilCerca: { anim(u, o) { camP([1.80, 1.62, 0.55], [1.72, 1.66, -0.15], [0, portrait ? 1.68 : 1.60, 0.02], portrait ? 29 : 21, u, o); } },
+    coleta: { anim(u, o) { camP([1.15, 1.74, -1.55], [0.80, 1.80, -1.75], [0, portrait ? 1.62 : 1.55, 0.05], portrait ? 34 : 24, u, o); } },
     // PLANOS DE CINE (cámara en movimiento, no corte): `anim(u, out)` con u = 0..1 a lo largo del plano. Van por claves
     // [t, θ, R, altura, altura a la que mira, focal] alrededor de ella (θ = 0: de frente). Desde la v41 la sala está
     // hecha entera (se puede mirar desde cualquier lado, también desde la lámpara); estos planos por claves se quedan en
@@ -548,6 +562,8 @@ export async function createTheme(ctx) {
     const m = (i) => a[i] + (b[i] - a[i]) * u, th = m(0) * shot.sg, R = m(1);
     o.p.set(Math.sin(th) * R, m(2), Math.cos(th) * R); o.l.set(0, m(3), 0); o.fov = m(4); o.sk = 0;
   };
+  // [ángulo, altura] de la cámara al empezar y al acabar: ella entera, con la cabeza por debajo del marcador y los pies por encima de los botones
+  const hab = (a, b, u, o, R = 5.1) => { const e = u * u * (3 - 2 * u), th = a[0] + (b[0] - a[0]) * e; o.p.set(Math.sin(th) * R, a[1] + (b[1] - a[1]) * e, Math.cos(th) * R); o.l.set(0, portrait ? 1.16 : 0.98, 0); o.fov = 2 * Math.atan((portrait ? 1.61 : 1.13) / R) * 57.2958; o.sk = 0; };
   const camP = (a, b, l, fov, u, o) => {
     const e = u * u * (3 - 2 * u), m = (i) => a[i] + (b[i] - a[i]) * 0.5 * (u + e);
     o.p.set(m(0) * shot.sg, m(1), m(2)); o.l.set(l[0] * shot.sg, l[1], l[2]); o.fov = fov; o.sk = 0;
@@ -555,6 +571,8 @@ export async function createTheme(ctx) {
   // la rotación: en tramos tranquilos, una vista distinta cada ~40 s de frontal; con Lucía encendida, perfil o contrapicado
   // (v41: entran los cuatro planos de la sala nueva —Nacho, 6 dic: «Sí, los cuatro»—: repartidos en la rotación tranquila;
   //  el contraluz y el espejo también cuando Lucía se enciende, y el pasillo en los cambios de tramo: se ve llegar el color desde el fondo)
+  const CYC_VOZ = ['vozTres', 'vozFrente', 'vozLado', 'vozBaja', 'vozAlta'], CYC_HUM = ['orbita', 'cara', 'espalda', 'heroe', 'perfilCerca', 'espejo', 'tresEspalda', 'vertigo', 'coleta', 'suelo', 'haz', 'grua', 'pies', 'desdeFoco', 'tres', 'espaldaBaja', 'general', 'pisada', 'cenital', 'eclipse', 'hombro', 'pasillo', 'gruaEspalda'];
+  let vozI = 0;
   const CYC = ['orbita', 'espejo', 'haz', 'espalda', 'general', 'vertigo', 'heroe', 'pasillo', 'pies', 'suelo', 'tres', 'espaldaBaja', 'eclipse', 'grua', 'hombro', 'cenital', 'desdeFoco', 'tresEspalda', 'pisada', 'gruaEspalda'],
     CYC_HOT = ['barrido', 'general', 'vertigo', 'perfil', 'haz', 'desdeFoco', 'orbita', 'heroe', 'espejo', 'tresEspalda', 'suelo'], CYC_GATE = ['orbita', 'pasillo', 'grua', 'general', 'gruaEspalda', 'tres'];
   // v43: el reflejo de Lucía en el suelo cuesta una pasada entera de su cuerpo. Solo se dibuja en los planos que lo enseñan
@@ -808,7 +826,7 @@ export async function createTheme(ctx) {
         lookYaw: look.yaw + eye.y, lookPitch: look.pitch + eye.p + cheer.head, count: cdN, drop: drop.v * (1 - lv) * (1 - cheer.w), time: f.time, rest: rest.pose * (1 - cheer.k) * (1 - cd) * (1 - lv) * (1 - (gest.w || 0)), lift: lv, liftAng: lift.ang, liftFlex: lift.flex, liftOpen: lift.open,
       });
       actor.updateMatrixWorld(true); invActor.copy(actor.matrixWorld).invert();
-      updateTrails(f.reducedMotion ? 0 : ign.k, v / 3.6, dt);
+      updateTrails(f.reducedMotion || hum ? 0 : ign.k, v / 3.6, dt);
       conU.uK.value = 1 - 0.55 * rest.k; conU.uEdge.value = f.reducedMotion ? 0 : Math.max(gateFlash, tick * 0.5);
 
       // cámara viva: se mece despacio a los lados y se acerca cuando el tramo aprieta (nada brusco)
@@ -842,19 +860,20 @@ export async function createTheme(ctx) {
           P.y += (0.045 * Math.sin(t * 0.131 + 0.5) - 0.02 * zf) * dyn.k; Lk.y -= 0.03 * zf * dyn.k * wide;
         }
         // cambio de plano
+        if (CINE) { shot.idle = 0; shot.gate = false; if (shotsOn() && f.status === 'running' && !f.paused && v > 1.5 && cdHold <= 0 && !voice && !SHOTS[shot.want || shot.name]?.free) { const q = CINE.monta(f, { nombre: shot.name, quedan: shot.name ? shot.until - f.time : f.time - shot.last > 2.2 ? 0 : 1 }); if (q) askShot(q.n, q.dur, q.ya); } }
         shot.rm = !!f.reducedMotion;
         const onBeat = f.beat > 0.7 && shot.prevBeat <= 0.7; shot.prevBeat = f.beat;
         if (shot.want === 'tres' && shot.name !== 'tres' && f.zone === 'sprint') shot.want = shot.name;      // en un sprint no se mueve nada
         // al empezar un tramo, tres cuartos… pero no en los tramos cortos ni si acaba de haber otro plano: en unas series
         // de 30 s un corte en cada cambio marea en vez de dar variedad
-        if (shot.gate) { shot.gate = false; if ((f.segDuration || 60) >= 45 && f.time - shot.last > 45 && f.zone !== 'sprint' && !SHOTS[shot.want || shot.name]?.free) askShot(CYC_GATE[shot.gturn++ % CYC_GATE.length], 8, true); }
+        if (shot.gate) { shot.gate = false; if (!voice && (f.segDuration || 60) >= 45 && f.time - shot.last > 45 && f.zone !== 'sprint' && !SHOTS[shot.want || shot.name]?.free) askShot(CYC_GATE[shot.gturn++ % CYC_GATE.length], 8, true); }
         if (slope.show) { slope.show = false; if (f.zone !== 'sprint') askShot('perfil', 8, true); }
         // variedad en los tramos largos: si lleva más de un minuto de frente y queda tramo, un plano corto (pies, tres cuartos…)
         if (shot.name || shot.want) shot.idle = 0; else shot.idle += dt;
         // (en un tramo rápido, con Lucía encendida, el plano es el perfil y llega antes: ahí es donde se ven las estelas)
         const lit = ign.k > 0.3;
-        if (shot.idle > (lit ? 22 : 40) && shotsOn() && f.status === 'running' && !f.paused && v > 4 && f.zone !== 'sprint' && !voice && cdHold <= 0
-          && (Number.isFinite(f.timeToNext) ? f.timeToNext : 0) > 20) { askShot(lit ? CYC_HOT[shot.hturn++ % CYC_HOT.length] : CYC[shot.turn++ % CYC.length], 7); shot.idle = lit ? -42 : 0; }
+        if (shot.idle > (hum ? 13 : lit ? 22 : 40) && shotsOn() && f.status === 'running' && !f.paused && v > 4 && f.zone !== 'sprint' && !voice && cdHold <= 0
+          && (Number.isFinite(f.timeToNext) ? f.timeToNext : 0) > 20) { askShot(hum ? CYC_HUM[shot.turn++ % CYC_HUM.length] : lit ? CYC_HOT[shot.hturn++ % CYC_HOT.length] : CYC[shot.turn++ % CYC.length], hum ? 8 : 7); shot.idle = lit && !hum ? -42 : 0; }
         if (shot.name && (f.time > shot.until || (cdHold > 0 && !SHOTS[shot.name].free) || !shotsOn() || (f.status !== 'running' && shot.name !== 'final' && !(shot.name === 'entrada' && f.status === 'ready')))) { if (shot.want === shot.name) { shot.want = null; shot.wait = 0; shot.now = cdHold > 0; } }
         if (shot.want !== shot.name) {
           shot.wait += dt;
@@ -862,13 +881,14 @@ export async function createTheme(ctx) {
         }
         const T = rig.target;
         if (shot.name) {
-          const S = SHOTS[shot.name], dr = (f.time - (shot.until - shot.hold)) * 0.012 * k;      // una deriva lentísima: el plano no está muerto
+          const S = SHOTS[shot.name]; if (S.cine && shot.cut) CINE.corta(); const dr = (f.time - (shot.until - shot.hold)) * 0.012 * k;      // una deriva lentísima: el plano no está muerto
           if (S.anim) {
-            shotO.sk = 0; S.anim(clamp01((f.time - (shot.until - shot.hold)) / shot.dur), shotO); if (NAVE) inNave(shotO);
+            shotO.sk = 0; S.anim(clamp01((f.time - (shot.until - shot.hold)) / shot.dur), shotO); if (NAVE && !S.cine) inNave(shotO);
             T.position.copy(shotO.p); T.lookAt.copy(shotO.l); T.fov = shotO.fov; T.shift.set(camB.sx || 0, camB.sy || 0);      // (v31) en horizontal TODOS los planos van desplazados a la izquierda, como el frontal: a la derecha está el marcador
           } else { T.position.set(S.p[0] + dr, S.p[1], S.p[2] + dr * 0.6); T.lookAt.set(S.l[0], S.l[1], S.l[2]); T.fov = S.fov; T.shift.set(camB.sx || 0, camB.sy || 0); }
         } else if (camB.fov) { T.fov = camB.fov; T.shift.set(camB.sx || 0, camB.sy || 0); }
         if (slope.rise > 0.001) { T.position.y += slope.rise; T.lookAt.y += slope.rise; }      // la cámara sube con ella (su cabeza no entra bajo el marcador)
+        if (CINE) { if (shot.cut) CINE.corta(); const q = shot.name && SHOTS[shot.name].cine ? shot.name : null, L = CINE.rueda(f, dt, q, q ? clamp01((f.time - (shot.until - shot.hold)) / shot.dur) : 0, T, ctx.camera, v); rig.settle.position = rig.settle.lookAt = q ? 0.22 : 1.1; rig.settle.fov = q ? 0.2 : 1.4; post.set({ ...L, cine: globalThis.__CINE_FILTRO ?? 1 }); if (globalThis.__CINE_LOG) globalThis.__CINE_LOG({ t: f.time, n: shot.name, z: f.zone, ...L }); }
         if (shot.cut) { shot.cut = false; rig.snap(); }
         { const c = globalThis.__LUCIA_CAM; if (c && c.p) { T.position.set(c.p[0], c.p[1], c.p[2]); T.lookAt.set(c.l[0], c.l[1], c.l[2]); T.fov = c.fov || 30; T.shift.set(0, 0); rig.snap(); } }      // laboratorio: cámara a mano
       }
@@ -887,7 +907,7 @@ export async function createTheme(ctx) {
       if (chg > 0) { colNext.copy(colNow); front = 31 - 30.5 * chg; }
       tick = Math.max(0, tick - dt * 2.2);
       if (cheer.w > 0.2) tick = Math.max(tick, cheer.pump || 0);      // celebración: la sala late con cada golpe de puño
-      const burst = f.reducedMotion ? 0 : gateFlash * gateFlash;
+      const burst = f.reducedMotion ? 0 : MESA && cheer.t < 60 ? (cheer.t < 1.45 ? 0 : 0.8 * Math.exp(-(cheer.t - 1.45) * 2.2)) : gateFlash * gateFlash;
       // Lucía y los reflejos de la sala toman el color nuevo cuando el frente llega a su altura
       zone.copy(colNow).lerp(colNext, front < 90 ? smoothstep(front - 3, front + 3, 1.0) : 0);      // (v41: estaba al revés: Lucía tomaba el color nuevo 14 s antes, en cuanto el frente salía del fondo; se veía verde de espaldas bajo el foco naranja)
       charU.uTime.value = f.time;
@@ -909,8 +929,9 @@ export async function createTheme(ctx) {
         const sp = clamp((v - 6.5) / 8.5, 0, 1), on = clamp(globalThis.__LUCIA_SMEAR ?? (MODEL === 6 ? 0.6 : 1), 0, 2) * envU.uStage.value;   // modelo 6: más fina, y nada con la cámara por detrás (le tapaba la espalda)
         body.smear(on * sd * (0.20 + 0.40 * sp) * (v > 6 ? 1 : 0), 0.30 + 1.0 * sp);
       }
-      room?.update(f, { lite, refl: REFL.has(shot.name) ? 1 : 0, slope: slope.deg, v, phase, P, feet: body.feetIn(invActor), gateFlash, actor, colNow, colNext, front, frontW: 3.2, burst, tick: f.reducedMotion ? 0 : tick, body,
-        dim: 1 - rest.k * (0.70 - (f.reducedMotion ? 0 : 0.09 * Math.sin(f.time * 1.35) * (1 - chg)) - 0.56 * chg * chg), party: f.reducedMotion ? 0 : Math.min(1, rest.party * 3) });
+      const LU = MESA ? MESA.paso(f, { voz: !!voice, cd, fin: cheer.t < 1e5 ? cheer.t : -1, burst }) : null; if (LU) { envU.uKeyCol.value.multiplyScalar(LU.cara); envU.uSun.value *= LU.foco; envU.uZoneK.value = 0.30 * LU.amb; envU.uWhiteK.value = 0.33 * LU.amb; CONF.paso(cheer.t < 1e5 && cheer.t > 1.45 && !f.reducedMotion ? cheer.t - 1.45 : -1, LU.sala); }
+      room?.update(f, { luz: LU, lite, refl: REFL.has(shot.name) ? 1 : 0, slope: slope.deg, v, phase, P, feet: body.feetIn(invActor), gateFlash, actor, colNow, colNext, front, frontW: 3.2, burst, tick: f.reducedMotion ? 0 : tick, body,
+        dim: (LU ? LU.sala : 1) * (1 - rest.k * (0.70 - (f.reducedMotion ? 0 : 0.09 * Math.sin(f.time * 1.35) * (1 - chg)) - 0.56 * chg * chg)), party: f.reducedMotion || (MESA && cheer.t < 1.45) ? 0 : Math.min(1, rest.party * 3) });
     },
     event(type, data) {
       if (type === 'countdown') { cdN = clamp(Math.round(data?.n ?? 3), 1, 3); cdHold = 1.15; tick = 1; intro.cdn = cdN; }   // cada número, un pulso de luz
@@ -941,7 +962,8 @@ export async function createTheme(ctx) {
             : /^(up|sprintpre|inclup|hrlow|wslow)/.test(id) ? 'sube' : /^(down|recoverpre|incldown|hrhigh|wfast)/.test(id) ? 'baja'
             : /^(hard|last30|last10|now_sprint|now_fast|now_run|resume)/.test(id) ? 'animo' : /^(good|halfseg|finish)/.test(id) ? 'bien'
             : /^hydration/.test(id) ? 'agua' : /^(now_jog|now_walk|now_cooldown|cooldownstart)/.test(id) ? 'calma' : /^checkin/.test(id) ? 'duda' : 'talk';
-          if (gKind === 'pecho' || gKind === 'alto' || gKind === 'brazos') askShot('perfil', Math.max(4.5, data.dur + 1.5));   // la postura se ve de perfil
+          if (hum) { gKind = 'talk'; const d = data.dur + 0.5; if (/^voz/.test(shot.name || '')) { shot.hold += Math.max(0, inst._time + d - shot.until); shot.until = Math.max(shot.until, inst._time + d); } else if (shot.name !== 'entrada' && shot.name !== 'final') askShot(CINE ? CINE.voz() : CYC_VOZ[vozI++ % CYC_VOZ.length], Math.max(3.2, d), true, Math.max(6, d)); }
+          else if (gKind === 'pecho' || gKind === 'alto' || gKind === 'brazos') askShot('perfil', Math.max(4.5, data.dur + 1.5));   // la postura se ve de perfil
         } else if (data && data.stop) voice = null;
       } else if (type === 'hr') {
         // dos remitentes: el marcador de Lucía ({ bpm, zone, hrMax }) y el pulso grande del HUD ({ bpm, min, max } = franja
@@ -964,10 +986,18 @@ export async function createTheme(ctx) {
       else if (type === 'finish') { post.pulse(0.06, 2.5); gateFlash = 1; rest.party = 1; if (!shot.rm) askShot('final', 16, true, 7.0); lift.t = 9; lift.dur = 0; cheer.t = 0; }   // ¡hecho!: te choca la mano, te saluda y se queda recuperando
       room?.event?.(type, data);
     },
-    dispose() { room?.dispose?.(); },
+    dispose() { fuera = true; try { hum?.dispose?.(); } catch { /* nada */ } room?.dispose?.(); },
     _time: 0, _debug: { get v() { return v; }, get phase() { return phase; }, get body() { return body; }, P, out, charU, cad, shot, brg },
   };
   const upd = inst.update;
-  inst.update = (f) => { inst._time = f.time; upd(f); };
+  // LUCÍA HUMANA EN LA NAVE: se viste sobre el cuerpo de la robot y toma la luz de la sala (el foco del techo, los tubos y el color del tramo)
+  if ((ctx.humana || globalThis.__LUCIA_HUMANA_NAVE) && globalThis.__LUCIA_SALA !== 'sin') {
+    const mb = body.mesh, sh = { v: mb.material.vertexShader, f: mb.material.fragmentShader }, raiz = new THREE.Group(); raiz.visible = false; root.add(raiz);      // raiz: su mancha de luz en el suelo, que aquí sobra
+    // se la espera para empezar ya con ella; con mala red empieza la robot y se cambian cuando llega
+    const viste = import('./respira-humana.js').then(async (m) => { const dat = await m.cargar(THREE); if (fuera) return; const h = await m.vestir(Object.create(ctx, { cuerpo: { value: body }, root: { value: raiz } }), mb, dat, sh);
+      if (fuera) { h.dispose?.(); return; } mb.material.uniforms.uSit.value = 1; mb.material.uniforms.uKl.value = envU.uKeyDir.value; try { await h.compila(); } catch { /* al pintar */ } if (!fuera) { h.ver(true); hum = h; } }).catch((e) => console.warn('nave: sigue la robot', e));
+    await Promise.race([viste, new Promise((ok) => setTimeout(ok, 15000))]);
+  }
+  inst.update = (f) => { inst._time = f.time; upd(f); if (hum) { body.smear(0, 0); hum.paso(v, f.qualityLevel ?? 2, f.totalElapsed, hr.bpm > 40 ? hr.bpm / (hr.max || 185) : 0); } };
   return inst;
 }
