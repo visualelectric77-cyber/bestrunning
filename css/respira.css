@@ -183,24 +183,26 @@
 .pl.is-respira.is-locked .hud { z-index: 21; pointer-events: none; } .pl.is-respira.is-locked .hud-lockbar { pointer-events: auto; }
 .pl.is-respira .hud-lockbar__hint:not(.is-nudge) { display: none; }
 
-/* «Nave con Lucía»: los mismos datos, en limpio, sin línea de pulso: la velocidad, el pulso con su rango, lo que queda, la clase
-   en escalera y la respiración en un círculo pequeño a un lado. Nada tapa a Lucía: los datos van en el 24 % de arriba y el 19 % de abajo (en horizontal, en
+/* «Nave con Lucía»: los mismos datos, en limpio: la velocidad, el pulso con su rango, lo que queda, la clase
+   en escalera con tu pulso dentro de cada bloque y la respiración en un círculo pequeño a un lado. Nada tapa a Lucía: los datos van en el 24 % de arriba y el 19 % de abajo (en horizontal, en
    dos alas), sobre un velo que solo oscurece el borde de la imagen */
 .rs.is-mini::before, .rs.is-mini::after { content: ''; position: absolute; left: 0; right: 0; pointer-events: none; }
 .rs.is-mini::before { top: 0; height: 31%; background: linear-gradient(180deg, rgba(0, 0, 0, .66), rgba(0, 0, 0, .46) 48%, transparent); }
-.rs.is-mini::after { bottom: 0; height: 30%; background: linear-gradient(0deg, rgba(0, 0, 0, .74), rgba(0, 0, 0, .46) 52%, transparent); z-index: -1; }
+.rs.is-mini::after { bottom: 0; height: 34%; background: linear-gradient(0deg, rgba(0, 0, 0, .78), rgba(0, 0, 0, .70) 62%, transparent); z-index: -1; }      /* la barra de la cinta, con su logo, pasa por detrás de los tiempos */
 .is-mini .rs-in { text-shadow: 0 1px 10px rgba(0, 0, 0, .45); z-index: 1; }
-.is-mini .rs-say, .is-mini .rs-tip, .is-mini .rs-map, .is-mini .rs-pulse, .is-mini .rs-now, .is-mini .rs-line, .is-mini .rs-veil { display: none; }
+.is-mini .rs-say, .is-mini .rs-tip, .is-mini .rs-map, .is-mini .rs-veil { display: none; }
 .is-mini .rs-top { top: 72px; }
 .is-mini .rs-big b { font-size: 84px; line-height: 66px; height: 66px; letter-spacing: -4px; }
 .is-mini .rs-big small { margin-top: 12px; color: rgba(255, 255, 255, .78); } .is-mini .rs-hr small { color: #fff; }
 .is-mini .rs-rail { top: 122px; }
 .is-mini .rs-rail i { height: 6px; } .is-mini .rs-rail s { top: 10px; height: 4px; } .is-mini .rs-rail u { height: 16px; } .is-mini .rs-rail b { top: 19px; font-size: 25px; line-height: 25px; }
-.is-mini .rs-row { top: 774px; height: 44px; }
-.is-mini .rs-cell { display: flex; align-items: baseline; gap: 9px; } .is-mini .rs-cell b { line-height: 40px; height: 40px; }
-.is-mini .rs-cell small { margin: 0; color: rgba(255, 255, 255, .78); }
+.is-mini .rs-row { top: 742px; height: 69px; }
+/* en vertical, cada tiempo con su rótulo debajo: en una línea, dos tiempos de dos cifras se pisan (Nacho, 1 ene) */
+.is-mini .rs-cell small { color: rgba(255, 255, 255, .78); }
+.is-mini .is-land .rs-cell { display: flex; align-items: baseline; gap: 9px; } .is-mini .is-land .rs-cell b { line-height: 40px; height: 40px; }
+.is-mini .is-land .rs-cell small { margin: 0; }
 .is-mini .rs-cell:nth-child(2) { left: auto; right: 0; text-align: right; } .is-mini .rs-cell:nth-child(3) { display: none; }
-.is-mini .rs-next { top: -8px; } .is-mini .is-soon .rs-cell:nth-child(1) small { visibility: hidden; }
+.is-mini .rs-next { top: 4px; }
 /* la respiración: crece al coger aire (hielo), encoge al soltarlo (brasa); un trazo por pisada */
 .rs-air { position: absolute; left: 26px; top: 262px; width: 124px; height: 124px; opacity: 0; transition: opacity 400ms ease; --a: #5cc4ff; }
 .is-air .rs-air { opacity: 1; } .rs-in[data-phase="out"] .rs-air { --a: #ff6a33; }
@@ -211,24 +213,33 @@
 .rs-air b { position: absolute; inset: 0; line-height: 122px !important; text-align: center; font-size: 29px; font-weight: 700; letter-spacing: -.9px; }
 .pl.is-rs-mini.is-ctl .rs-air { opacity: .0; }
 .is-land .rs-air { left: auto; right: 62px; top: 320px; width: 112px; height: 112px; } .is-land .rs-air b { line-height: 110px !important; font-size: 27px; }
-/* la clase, una escalera: cada escalón a la altura de su velocidad, con la cifra encima y lo que dura dentro */
-.is-mini .rs-tape { left: var(--m); right: var(--m); top: 826px; height: 96px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); }
-.is-mini .rs-blk { --bar: calc(26px + (var(--h) - 34px) * .82); }
+/* la clase, una escalera: cada escalón a la altura de su velocidad, con la cifra encima y lo que dura dentro. Lo corrido, más
+   oscuro y con tu pulso: dentro del bloque si vas en su zona; por encima (rojo) o por debajo (azul) solo si te sales */
+.is-mini .rs-tape { --fl: 0px; --g: linear-gradient(90deg, transparent, #000 var(--fl), #000 calc(100% - 40px), transparent); left: var(--m); right: var(--m); top: 826px; height: 112px; -webkit-mask-image: var(--g); mask-image: var(--g); }
+.is-mini .is-slid .rs-tape { --fl: 20px; }
+.is-mini .rs-blk { --bar: calc(26px + (var(--h) - 34px) * .82); bottom: 14px; }
+.is-mini .rs-blk.is-past i { background: color-mix(in srgb, var(--c) 46%, #0b0b0d); }
+.is-mini .rs-blk.is-now i { background: linear-gradient(90deg, color-mix(in srgb, var(--c) 46%, #0b0b0d) var(--go, 0px), var(--c) var(--go, 0px)); }
+.is-mini .rs-line { bottom: 8px; top: auto; height: 78px; box-shadow: 0 0 0 1.5px rgba(8, 8, 10, .45); }
+.is-mini .rs-pulse__l { stroke: #fff; stroke-width: 3.5; } .is-mini .rs-pulse__l.is-hi { stroke: #ff453a; } .is-mini .rs-pulse__l.is-lo { stroke: #64c8ff; }
+.is-mini .rs-pulse__s { stroke: rgba(8, 8, 10, .62); stroke-width: 7.5; }
+.is-mini .rs-now { border-color: #08080a; } .is-mini .rs-now[data-st="over"] { border-color: #ff453a; } .is-mini .rs-now[data-st="under"] { border-color: #64c8ff; }
 .is-mini .rs-blk b { bottom: calc(var(--bar) + 2px); font-size: 28px; line-height: 27px; color: rgba(255, 255, 255, .92); }
 .is-mini .rs-blk.is-now b { color: #fff; }
 .is-mini .rs-blk small { bottom: 2px; text-shadow: none; } .is-mini .rs-blk em { display: none; }
-.is-mini .rs-blk.is-past { visibility: hidden; }
-.is-mini .rs-fin { bottom: 7px; }
+.is-mini .rs-fin { bottom: 21px; }
 .pl.is-rs-mini .rs-adj { background: rgba(12, 14, 18, .42); border-color: rgba(255, 255, 255, .24); }
 .pl.is-rs-mini .rs-adj.is-pressed { background: #fff; }
+/* «¿Cómo vas?» tapa la clase un momento, pero no los tiempos */
+@media (orientation: portrait) { .pl.is-rs-mini .hud-check { bottom: calc(var(--safe-b) + 6px); padding: 12px; grid-template-rows: auto 66px; gap: 8px; } }
 .pl.is-rs-mini.is-ctl .rs-row { opacity: 0; }
 .is-mini .is-land .rs-row, .is-mini .is-land .rs-tape { right: auto; }
 .is-mini .rs-in.is-land .rs-top { top: 34px; }
 .is-mini .rs-in.is-land .rs-row { left: var(--m); right: var(--m); width: auto; top: 276px; }
 .is-mini .rs-in.is-land .rs-cell:nth-child(2) { left: auto; right: 0; width: auto; }
 .is-mini .rs-in.is-land .rs-next { top: -62px; }
-.is-mini .rs-in.is-land.is-soon .rs-cell:nth-child(2) { opacity: 1; } .is-mini .rs-in.is-land.is-soon .rs-cell:nth-child(1) small { visibility: visible; }
-.is-mini .rs-in.is-land .rs-tape { left: var(--m); right: auto; width: 256px; top: 328px; height: 96px; }
+.is-mini .rs-in.is-land.is-soon .rs-cell:nth-child(2) { opacity: 1; }
+.is-mini .rs-in.is-land .rs-tape { left: var(--m); right: auto; width: 256px; top: 324px; height: 106px; }
 .is-mini .rs-in.is-land .rs-blk { --bar: calc(26px + (var(--h) - 34px) * .82); }
 @media (orientation: landscape) {
   .rs.is-mini::before, .rs.is-mini::after { top: 0; bottom: 0; height: auto; width: 36%; }

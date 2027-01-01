@@ -2293,6 +2293,8 @@ export function mount(el, { params = {}, query = {} } = {}) {
     const racing = !!(race && seg.race), top = p.hrMax || hrMaxFromAge(p.age || 46);
     let target = null;
     try { target = racing ? { min: top - 8, max: top } : segHrTarget(seg); } catch { target = null; }
+    // el rango de cada bloque, para su gráfica: en carrera no hay mínimo que cumplir (de tu zona 2 a tu máxima)
+    const goalOf = (i) => { const g = list[i]; if (!g) return null; try { return race && g.race ? { min: zones[1].min, max: top, open: true } : segHrTarget(g); } catch { return null; } };
     const st = racing && (!raceView || pb?.dataset.st === 'wait') ? 'race' : pb?.dataset.st || 'wait';
     // AMRAP: «lo que queda» y «lo que viene» son los de la parte en curso (trabajo o recupera), no los del bloque
     const am = s.status !== 'finished' ? s.amrap : null;
@@ -2309,7 +2311,7 @@ export function mount(el, { params = {}, query = {} } = {}) {
       list, segs: list, total: list.reduce((a, g) => a + (Number(g.sec) || 0), 0), index: s.segIndex, at,
       left: am ? Math.min(am.phaseLeftSec, am.capLeft) : s.segRemainingReal ?? s.segRemaining, amrap: am, result: res, running: s.status === 'running',
       speed, spm,
-      hr: bpm, st, zone, target, zones, race: racing,
+      hr: bpm, st, zone, target, goal: goalOf(s.segIndex), goalOf, zones, race: racing,
       km: refs.km?.textContent || fmt.km(s.distanceKm),
       next: nx ? { speed: nx.speed, color: zoneColor(nx.zone) } : null, incline: Number(seg.incline) || 0,
     });

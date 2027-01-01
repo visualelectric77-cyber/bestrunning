@@ -4,7 +4,7 @@
 // bloques con las velocidades». El ancho no es proporcional al tiempo: uno corto cabe con su cifra y uno largo no tapa lo
 // que viene (dentro de cada bloque, el avance sí es exacto). Debajo, la clase entera en una raya, para saber por dónde vas.
 //   tapeBlocks(tramos) · tapeX(bloques, seg) → puro (tools/test-respira.mjs)
-//   mountTape(caja) → { set(tramos, colorDeZona), live(amrap, índice), frame(segundo, índice, ancho), x(seg) }
+//   mountTape(caja) → { set(tramos, colorDeZona), live(amrap, índice), frame(segundo, índice, ancho), x(seg), blocks() }
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const num = (v) => (Number(v) || 0).toFixed(1).replace('.', ',');
@@ -78,12 +78,13 @@ export function mountTape(track, map) {
       const n = blocks.findIndex((b) => b.i === index), c = blocks[n];
       if (c) {      // la cifra del bloque en curso se queda en lo que falta de él: la raya nunca la pisa; si ya no cabe, se va
         const w = c.w - TAPE.gap, rem = clamp(c.x + x + w - nowX, 0, w), el = nodes[n].el, sx = `${((w - rem) / 2).toFixed(1)}px`;
-        if (sx !== slid) { slid = sx; el.style.setProperty('--sx', sx); }
+        if (sx !== slid) { slid = sx; el.style.setProperty('--sx', sx); el.style.setProperty('--go', `${(w - rem).toFixed(1)}px`); }
         el.classList.toggle('no-v', rem < (c.label.length > 6 ? 142 : 64)); el.classList.toggle('no-t', rem < (c.time.length > 4 ? 72 : 58));
       }
       if (n !== now) { now = n; slid = ''; nodes.forEach((d, k) => { d.el.classList.toggle('is-now', k === n); d.el.classList.toggle('is-past', k < n); }); }
       return x;
     },
     x: (sec) => tapeX(blocks, sec),
+    blocks: () => blocks,
   };
 }

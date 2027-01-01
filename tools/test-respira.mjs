@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // RITMUP · pruebas de la ayuda para respirar (js/player/respira.js): etiquetas del pulso y su línea sobre la clase.
-import { respiraPill, respiraCells, pulsePath, pulseRange, rangeLabels, learnText } from '../js/player/respira.js';
+import { respiraPill, respiraCells, pulsePath, pulseRange, rangeLabels, learnText, blockPulse, miniBar } from '../js/player/respira.js';
 import { tapeBlocks, tapeX, TAPE } from '../js/player/class-tape.js';
 import { readFileSync } from 'node:fs';
 
@@ -60,6 +60,27 @@ ok(pulsePath([], 600) === null && pulsePath([[0, 120]], 600) === null && pulsePa
 { // pulso casi plano: no se exagera
   const q = pts(pulsePath([[0, 140], [5, 141], [10, 140], [15, 141]], 60).line).map((v) => v[1]);
   ok(Math.max(...q) - Math.min(...q) < 6, 'un pulso plano se ve plano');
+}
+// «Nave con Lucía»: el pulso va DENTRO de cada bloque y solo sale si te sales de su zona (Nacho, 1 ene)
+{
+  const L = [{ sec: 300, speed: 8.3, zone: 'jog' }, { sec: 765, speed: 10.9, zone: 'run' }, { sec: 180, speed: 8.3, zone: 'jog' }], B = tapeBlocks(L), G = [{ min: 120, max: 144 }, { min: 144, max: 169 }, { min: 120, max: 144 }];
+  const go = (fn, from = 0, to = 1245, o) => blockPulse(Array.from({ length: Math.floor((to - from) / 5) }, (_, i) => [from + i * 5, fn(from + i * 5)]), B, (i) => G[i], o);
+  const dentro = (d, n) => pts(d).filter(([x]) => x > B[n].x + 0.2 && x < B[n].x + B[n].w - 0.2).every(([, y]) => y <= 98 && y >= 98 - miniBar(B[n].h));
+  const bien = go((t) => (t < 300 ? 130 : t < 1065 ? 158 : 130));
+  ok(bien.in && !bien.over && !bien.under && [0, 1, 2].every((n) => dentro(bien.in, n)) && bien.end.st === 'in', 'en tu zona en los tres bloques: toda la línea dentro');
+  ok((bien.in.match(/M/g) || []).length === 3, 'cada bloque, su propia línea');
+  const baja = pts(go(() => 146, 300, 1065).in)[5][1], sube = pts(go(() => 167, 300, 1065).in)[5][1];
+  ok(baja > sube && sube > 98 - miniBar(B[1].h) && baja < 98, 'si sube o baja dentro de la zona, sube o baja dentro del bloque');
+  const pasa = go((t) => (t < 700 ? 160 : 175), 300, 1065);
+  ok(pasa.over && pts(pasa.over).slice(1).every(([, y]) => y < 98 - miniBar(B[1].h)) && pasa.end.st === 'over', 'si te pasas, sale por arriba');
+  ok(pts(go(() => 190, 300, 1065).over)[3][1] < pts(go(() => 173, 300, 1065).over)[3][1], 'más lejos, más fuera');
+  const corto = go((t) => (t < 400 ? 130 : 150), 300, 1065);
+  ok(corto.under && corto.in && pts(corto.under).slice(0, -1).every(([, y]) => y > 98 && y < 112) && corto.end.st === 'in', 'si te quedas corto, sale por abajo; y al llegar a la zona, entra');
+  ok([144, 169].every((v) => { const r = go(() => v, 300, 1065); return !r.over && !r.under; }), 'justo en el límite, dentro');
+  ok([40, 230].every((v) => { const r = go(() => v); return pts(r.over + r.under).every(([, y]) => y >= 4 && y <= 112); }), 'ni con un pulso imposible se sale de la gráfica');
+  ok((go((t) => (t > 500 && t < 600 ? 0 : 155), 300, 1065).in.match(/M/g) || []).length === 2, 'sin señal, la línea se corta');
+  const libre = blockPulse([[300, 110], [305, 112], [310, 111]], B, () => ({ min: 130, max: 178, open: true })); ok(libre.in && !libre.under, 'en carrera no hay mínimo del que salirse');
+  const nada = blockPulse([], B, (i) => G[i]); ok(!nada.in && !nada.end && !blockPulse([[1, 130], [6, 130]], B, () => null).in, 'sin pulso o sin rango no revienta');
 }
 // La cinta de la clase: bloques legibles duren lo que duren, y siempre se ve lo que viene
 {

@@ -3,12 +3,12 @@
 // aquí va lo que se lee: arriba tu velocidad y tu pulso (donde los tiene el marcador de Lucía), bajo el anillo qué toca
 // hacer, y abajo la clase como una cinta que avanza (class-tape.js), con tu pulso encima de lo corrido. También se elige como
 // un mundo más (player.js → respiraWorld): entonces la clase entera va aquí. Se mira a más de medio metro: letra de 24 px o más y cifras grandes. Muda: la música manda.
-//   respiraPill(estado) · pulsePath(puntos, …) → puro (tools/test-respira.mjs)
+//   respiraPill(estado) · pulsePath(puntos, …) · blockPulse(puntos, bloques, …) → puro (tools/test-respira.mjs)
 // El círculo no puede saber cuándo respiras: un toque dentro, al soltar el aire, y sigue contigo (hit + tap). Y la primera vez,
 // en el calentamiento, no manda él: se calla, tocas cuatro veces al soltar y aprende a qué ritmo respiras tú (breath.js → breathTap).
 //   mountRespira(raíz, { zoneColor, onFrame }) → { el, update(datos), show(on), layout(), hit(x, y), tap(), learning(), destroy() }
 import { breathBeat } from './hud-lucia.js';
-import { mountTape } from './class-tape.js';
+import { mountTape, tapeX } from './class-tape.js';
 import { breathTap, BREATH_TAPS } from '../training/breath.js';
 
 // El aviso del toque: estos segundos al empezar a correr y, si no has tocado, otra vez en cada tramo nuevo
@@ -16,6 +16,7 @@ const TIP_SEC = 30, TIP_AGAIN_SEC = 12;
 // Medir tu ritmo: lo que espera el primer toque, lo que espera el siguiente y lo que se queda el resultado
 const LEARN_SEC = 75, LEARN_GAP = 12, DONE_SEC = 5;
 const CUE = 0.2;                     // la palabra cambia este rato antes que el anillo: da tiempo a reaccionar
+const MINI_UNDER = 14;               // en la nave, sitio bajo los bloques para el pulso que se queda corto
 export const SOON_SEC = 12;          // desde aquí, la fila de datos enseña la velocidad que viene
 const coma = (v, d = 1) => (Number(v) || 0).toFixed(d).replace('.', ',');
 const clock = (sec) => { const s = Math.max(0, Math.ceil((Number(sec) || 0) - 1e-6)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -95,6 +96,52 @@ export function pulsePath(points, total, { W = 1000, H = 100, top = 10, bottom =
   return { line, area, max: { x: X(mx[0]) / W, y: Y(mx[1]) / H, v: Math.round(mx[1]) } };
 }
 
+/** Alto de la barra de un bloque en «Nave con Lucía» (px del lienzo); el mismo cálculo que --bar en css/respira.css. */
+export const miniBar = (h) => 26 + (h - 34) * 0.82;
+/**
+ * Tu pulso, bloque a bloque (Nacho, 1 ene: «dentro del bloque; por fuera solo si nos salimos de la zona de ese bloque»). El
+ * mínimo de la zona es el pie de la barra y el máximo, su borde de arriba: dentro de tu zona, la línea va dentro de la barra;
+ * si te pasas asoma por encima y si te falta, por debajo, más cuanto más lejos. Cada bloque lleva su propia línea.
+ * puntos: [[segundo, ppm | 0]] · blocks: tapeBlocks() · goalOf(i) → { min, max, open } | null (open: por abajo no hay
+ * límite, como en carrera) · base: y del pie de las barras. → { in, over, under (trazos svg), end: { y, st } | null }
+ */
+export function blockPulse(points, blocks, goalOf, { base = 98, bar = miniBar, pad = 5, over = 1.3, under = 0.6, room = 9, top = 4 } = {}) {
+  const out = { in: '', over: '', under: '', end: null }, f = (v) => Math.round(v * 10) / 10;
+  const sm = points.map((p, i) => {      // la media de unos 20 s: que no tiemble en el borde
+    if (!p[1]) return p;
+    let a = 0, n = 0;
+    for (let k = i - 2; k <= i + 2; k++) { const q = points[k]; if (q && q[1] && Math.abs(q[0] - p[0]) <= 15) { a += q[1]; n++; } }
+    return [p[0], a / n];
+  });
+  let k = 0;
+  for (const b of blocks) {
+    while (k < sm.length && sm[k][0] < b.t0) k++;
+    const g = goalOf(b.i), H = bar(b.h);
+    let d = '', st = '', prev = null;
+    const close = () => { if (st && d.includes('L')) out[st] += d; d = ''; st = ''; prev = null; };
+    const state = (v) => (v > g.max ? 'over' : v < g.min && !g.open ? 'under' : 'in');
+    const Y = (v, s) => (s === 'over' ? Math.max(top, base - H - 5 - (v - g.max) * over)
+      : s === 'under' ? base + 4 + Math.min(room - 4, (g.min - v) * under)
+        : base - pad - clamp((v - g.min) / (g.max - g.min), 0, 1) * (H - 2 * pad));
+    for (; k < sm.length && sm[k][0] < b.t1; k++) {
+      const [t, v] = sm[k];
+      if (!v || !g || !(g.max > g.min)) { close(); if (k === sm.length - 1) out.end = null; continue; }
+      if (prev && t - prev[0] > 45) close();
+      const s = state(v), x = tapeX(blocks, t), y = Y(v, s);
+      if (!prev) { d = `M${f(x)} ${f(y)}`; st = s; }
+      else if (s === st) d += `L${f(x)} ${f(y)}`;
+      else {      // cruza el límite: el trazo de dentro acaba en el borde y el de fuera sale de ahí
+        const lim = s === 'over' || st === 'over' ? g.max : g.min, xc = f(prev[2] + (x - prev[2]) * clamp((lim - prev[1]) / (v - prev[1]), 0, 1)), yi = f(Y(lim, 'in'));
+        d += `L${xc} ${yi}`; const from = st; out[from] += d;
+        d = `M${xc} ${yi}L${f(x)} ${f(y)}`; st = s;
+      }
+      prev = [t, v, x]; out.end = { y: f(y), st: s };
+    }
+    close();
+  }
+  return out;
+}
+
 /**
  * Los tres datos de debajo: [[cifra, rótulo] × 3]. En una clase normal, lo que queda del tramo, tus pasos y los km; en una
  * AMRAP (amrap = getState().amrap), lo que queda de la parte en la que vas, la ronda y el tope; y al acabar el bloque
@@ -130,7 +177,7 @@ const TPL = `
     <div class="rs-track" data-k="track"></div><div class="rs-veil"></div>
     <svg class="rs-pulse" aria-hidden="true">
       <defs><linearGradient id="rs-hr-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF3B5C" stop-opacity=".34"/><stop offset="1" stop-color="#FF3B5C" stop-opacity="0"/></linearGradient></defs>
-      <g data-k="pg"><path data-k="area" fill="url(#rs-hr-a)"/><path data-k="lineS" class="rs-pulse__s"/><path data-k="line" class="rs-pulse__l"/></g>
+      <g data-k="pg"><path data-k="area" fill="url(#rs-hr-a)"/><path data-k="lineS" class="rs-pulse__s"/><path data-k="line" class="rs-pulse__l"/><path data-k="over" class="rs-pulse__l is-hi"/><path data-k="under" class="rs-pulse__l is-lo"/></g>
     </svg>
     <u class="rs-line"></u><span class="rs-now" data-k="now" hidden></span>
   </div>
@@ -142,8 +189,8 @@ export function miniCells(m) {
   return [[clock(m.left), 'quedan'], [clock(m.total - m.at), 'clase'], ['', '']];
 }
 
-/** mini = el marcador en limpio de «Nave con Lucía»: velocidad, pulso con su rango, lo que queda la cinta de la clase y
- *  la guía de respirar en un círculo pequeño. Arriba ocupa el 24 % y abajo el 19 %: lo demás es para ella. */
+/** mini = el marcador en limpio de «Nave con Lucía»: velocidad, pulso con su rango, lo que queda, la clase en bloques
+ *  con tu pulso dentro de cada uno (blockPulse) y la guía de respirar en un círculo pequeño. Arriba ocupa el 24 % y abajo el 22 %: lo demás es para ella. */
 // la guía de respirar, en pequeño (mini): un círculo que crece al coger aire y encoge al soltarlo, la palabra dentro y, en el borde, un
 // trazo por pisada que se va encendiendo. Mismos colores que el anillo grande
 const AIR = `<div class="rs-air"><svg viewBox="0 0 124 124" aria-hidden="true"><circle class="rs-air__d" data-k="airD" cx="62" cy="62" r="53"/><g data-k="airS"></g></svg><b data-k="airW"></b></div>`;
@@ -163,6 +210,7 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
   const css = (k, v) => { if (last[k] !== v) { last[k] = v; box.style.setProperty(k, v); } };
   const cls = (n, k, name, on) => { on = !!on; if (last[k] !== on) { last[k] = on; n.classList.toggle(name, on); } };
   const attr = (n, k, name, v) => { if (last[k] !== v) { last[k] = v; n.setAttribute(name, v); } };
+  const goals = [];      // el rango de pulso de cada bloque, tal como era mientras lo corrías
   const pulse = [];      // [segundo de clase, ppm | 0 sin señal], desde que empieza la clase aunque la ayuda esté cerrada
   let m = null, raf = 0, on = false, beat = 0, lastNow = 0, size = '', ring = null, tipLeft = 0, tipSeg = -1, taps = [], learn = 0, learnLeft = 0, doneLeft = 0, disp = null, nowX = 110, W0 = 440, tapeH = 118;
 
@@ -175,9 +223,9 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     box.classList.toggle('is-land', land);
     box.style.transform = `translate(${x0.toFixed(2)}px, ${y0.toFixed(2)}px) scale(${k.toFixed(4)})`;
     const [cx, cy, r] = mini ? (land ? [832, 376, 70] : [88, 324, 74]) : land ? [478, 168, 140] : [220, 432, 166];
-    nowX = mini ? 0 : land ? 250 : 110; W0 = mini ? (land ? 256 : 388) : W; tapeH = land ? 92 : 118; css('--nx', `${nowX}px`);
+    nowX = mini ? (land ? 64 : 104) : land ? 250 : 110; W0 = mini ? (land ? 256 : 388) : W; tapeH = mini ? (land ? 106 : 112) : land ? 92 : 118; css('--nx', `${nowX}px`);
     // los botones (cerrar, − y +) son de la pantalla, no de este lienzo: aquí se les dice dónde
-    const at = mini ? (land ? { x: [626, 278], m: [96, 218], p: [178, 218] } : { x: [46, 546], m: [60, 716], p: [380, 716] }) : land ? { x: [626, 278], m: [96, 268], p: [174, 268] } : { x: [46, 546], m: [59, 634], p: [381, 634] };
+    const at = mini ? (land ? { x: [626, 278], m: [96, 218], p: [178, 218] } : { x: [46, 546], m: [60, 698], p: [380, 698] }) : land ? { x: [626, 278], m: [96, 268], p: [174, 268] } : { x: [46, 546], m: [59, 634], p: [381, 634] };
     for (const n in at) { root.style.setProperty(`--rs-${n}x`, `${(x0 + at[n][0] * k).toFixed(1)}px`); root.style.setProperty(`--rs-${n}y`, `${(y0 + at[n][1] * k).toFixed(1)}px`); }
     root.style.setProperty('--rs-k', k.toFixed(4));
     ring = { x: x0 + cx * k, y: y0 + cy * k, r: r * k };
@@ -189,11 +237,19 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
   function paintTape(dt) {
     const go = m.running ? Math.min(1.2, (performance.now() - m.rx) / 1000) : 0, to = Math.min(m.total, m.at + go);
     disp = disp == null || Math.abs(to - disp) > 90 ? to : disp + (to - disp) * (1 - Math.exp(-dt * 7));
-    const x = tape.frame(disp, m.index, nowX, W0);
+    // en la nave, la raya sale del borde y avanza hasta su sitio; a partir de ahí se mueve la clase (sin hueco vacío al empezar)
+    const nx = mini ? Math.min(nowX, tape.x(disp)) : nowX, x = tape.frame(disp, m.index, nx, W0);
+    if (mini) { css('--nx', `${nx.toFixed(1)}px`); cls(box, 'slid', 'is-slid', x < -1); }
     css('--done', `${(clamp(disp / Math.max(1, m.total), 0, 1) * 100).toFixed(2)}%`);
-    if (mini) return;
-    text('rest', clock(m.total - m.at));
-    if (m.pulseDirty) {
+    if (mini && m.pulseDirty) {
+      m.pulseDirty = false;
+      const q = pulse.length && m.hr && disp > pulse[pulse.length - 1][0] ? pulse.concat([[disp, m.hr]]) : pulse;
+      const p = blockPulse(q, tape.blocks(), goalOf, { base: tapeH - MINI_UNDER });
+      el.line.setAttribute('d', p.in); el.over.setAttribute('d', p.over); el.under.setAttribute('d', p.under); el.lineS.setAttribute('d', p.in + p.over + p.under);
+      el.now.hidden = !p.end || !m.hr; if (p.end) { el.now.style.top = `${p.end.y}px`; attr(el.now, 'nowSt', 'data-st', p.end.st); }
+    }
+    if (!mini) text('rest', clock(m.total - m.at));
+    if (!mini && m.pulseDirty) {
       m.pulseDirty = false;
       const q = pulse.length && m.hr ? pulse.concat([[m.at + 4, m.hr]]) : pulse;      // la línea llega hasta la raya aunque la lectura tenga unos segundos
       const p = pulsePath(q, m.total, { X: tape.x, H: tapeH, top: 12, bottom: tapeH - 6 });
@@ -202,6 +258,9 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     }
     if (last.px !== x) { last.px = x; el.pg.setAttribute('transform', `translate(${x.toFixed(1)} 0)`); }
   }
+
+  /** El rango de un bloque: el que tenía al correrlo; si no se vio (clase retomada), el que le toca ahora. */
+  const goalOf = (i) => goals[i] || (m.goalOf ? m.goalOf(i) : null);
 
   function paint() {
     const mute = !m.hr, z = m.zones[Math.max(0, m.zone - 1)], pill = respiraPill(mute ? 'none' : m.st, m.race);
@@ -318,12 +377,13 @@ export function mountRespira(root, { zoneColor = () => '#fff', onFrame = () => {
     /** El pulso de antes (clase retomada): la línea no empieza de cero. list: [[segundo de clase, ppm]] */
     seed(list) { if (Array.isArray(list) && list.length) pulse.splice(0, pulse.length, ...list.map((q) => [Number(q[0]) || 0, Number(q[1]) || 0])); },
     /** datos: { list (tramos para la gráfica), segs: [{ sec, speed, zone }], total, index, at, left, running, speed, spm, hr, st,
-     *  zone, target ({ min, max } | null), zones, race, km, amrap (getState().amrap) | null, result ({ rounds, extraM, record }) | null,
+     *  zone, target ({ min, max } | null), goal (el rango del bloque en curso para su gráfica) y goalOf(i) (el de cualquiera), zones, race, km, amrap (getState().amrap) | null, result ({ rounds, extraM, record }) | null,
      *  next: { speed, color } | null, incline (%), learn (falta medir tu ritmo), easy (esfuerzo suave), rate (respiraciones/min que marca) }. En una AMRAP, left y next son los de la parte en curso (trabajo o recupera) */
     update(d) {
       while (pulse.length && pulse[pulse.length - 1][0] > d.at) pulse.pop();      // si la clase vuelve atrás (⏮), la línea también
       const q = pulse[pulse.length - 1];
       if (!q || d.at - q[0] >= 5 || !q[1] !== !d.hr) pulse.push([d.at, d.hr || 0]);      // sin señal se corta, no se inventa
+      if (d.goal) goals[d.index] = d.goal;
       m = d; m.dirty = m.pulseDirty = true; m.rx = performance.now();
     },
     show(v) {
