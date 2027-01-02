@@ -343,7 +343,7 @@ export async function createTheme(ctx) {
     }
   } catch (e) { console.warn('lucia: estelas', e?.message || e); }
   const trP = new THREE.Vector3(), trD = new THREE.Vector3(), trC = new THREE.Vector3(), trS = new THREE.Vector3();
-  let hum = null, fuera = false;      // la Lucía humana, si va puesta · el mundo ya se ha cerrado
+  let hum = null, fuera = false, eco = 0;      // la Lucía humana, si va puesta · el mundo ya se ha cerrado
   function updateTrails(k, vms, dt) {
     trU.uK.value = k;
     for (const t of trails) {
@@ -998,6 +998,6 @@ export async function createTheme(ctx) {
       if (fuera) { h.dispose?.(); return; } mb.material.uniforms.uSit.value = 1; mb.material.uniforms.uKl.value = envU.uKeyDir.value; try { await h.compila(); } catch { /* al pintar */ } if (!fuera) { h.ver(true); hum = h; } }).catch((e) => console.warn('nave: sigue la robot', e));
     await Promise.race([viste, new Promise((ok) => setTimeout(ok, 15000))]);
   }
-  inst.update = (f) => { inst._time = f.time; upd(f); if (hum) { body.smear(0, 0); hum.paso(v, f.qualityLevel ?? 2, f.totalElapsed, hr.bpm > 40 ? hr.bpm / (hr.max || 185) : 0); } };
+  inst.update = (f) => { inst._time = f.time; upd(f); if (hum) { body.smear(0, 0); const e = hum.paso(v, f.qualityLevel ?? 2, f.totalElapsed, hr.bpm > 40 ? hr.bpm / (hr.max || 185) : 0); if (e !== eco) eco = lite = e; } };
   return inst;
 }

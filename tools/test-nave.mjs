@@ -20,6 +20,14 @@ section('El mundo');
   ok(readFileSync(new URL('assets/scenes/nave-lucia.jpg', root)).compare(readFileSync(new URL('assets/scenes/respira.jpg', root))) !== 0, 'la miniatura es suya, no la de «Respirar»');
 }
 
+section('Lucía no se cambia por la robot a mitad de clase (2 ene 2027, segundo 29)');
+{
+  const h = lee('js/player/scene3d/themes/respira-humana.js'), i = h.indexOf('const paso = ('), p = h.slice(i, h.indexOf('return { ver, paso', i));
+  ok(i > 0 && !/ver\(false\)|lucia\.robot/.test(p), 'si el móvil va lento se dibuja con menos detalle, pero sigue siendo ella');
+  ok(/LIG\.eco\+\+/.test(p) && /eco = lite = e/.test(lee('js/player/scene3d/themes/lucia2.js')), 'y la sala también se aligera');
+  ok(existsSync(new URL('assets/world/lucia-humana-3/ligera.bin', root)), 'existe la malla ligera');
+}
+
 section('Las frases');
 const idx = JSON.parse(lee('audio/packs/lucia/index.json')), clips = idx.clips || idx, sobres = lee('assets/world/lucia/voz2.json');
 const suyas = (Array.isArray(clips) ? clips.map((c) => c.id || c) : Object.keys(clips)).map((k) => k.replace(/\.mp3$/, '')).filter((k) => /^nave/.test(k));
